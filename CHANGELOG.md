@@ -3,6 +3,36 @@
 All notable changes to Folder Clear are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/).
 
+## [2.3.0] - 2026-12-13
+
+The power-tools release: seven new tools and a recursive permissions option,
+all with CSV export.
+
+### Added
+
+- **Content Search** - find text inside files with case-sensitive matching,
+  an extension filter and a per-file size cap. Binary and oversized files are
+  skipped; matches show the file, line number and the matching line.
+- **Junk Finder** - one pass finds broken symlinks, sockets, named pipes,
+  device nodes and empty (0-byte) files. Empty files can be excluded.
+- **Old Files** - files untouched for N days and above a minimum size,
+  oldest first, with bulk trash.
+- **Type Breakdown** - file count and total size per extension.
+- **Biggest Folders** - every directory weighed in a single pass and ranked
+  by total size.
+- **Compare Folders** - compare the current tree with another one by size
+  (fast), size + modification date, or content hash (deep).
+- **Mounts** - every real mounted filesystem with size/used/free and an
+  unmount action (direct `fusermount` for FUSE, `pkexec umount` otherwise).
+- Every tool result can be exported to CSV.
+- Permissions can now be applied **recursively** to everything inside a
+  folder (`chmod -R` / `chown -R`).
+
+### Changed
+
+- The Tools menu groups the finders, the mount manager and the existing
+  managers in one place, and the in-app feature catalog documents them all.
+
 ## [2.2.4] - 2026-12-13
 
 ### Fixed

@@ -2,10 +2,12 @@
 """Head-less tests for folder_clear_core (no GTK required)."""
 
 import os
+import socket
 import stat
 import sys
 import tempfile
 import threading
+import time
 import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -472,6 +474,137 @@ class V2ToolboxTests(TempTree):
         for key in ("user", "host", "kernel", "home", "mounts"):
             self.assertIn(key, info)
         self.assertIsInstance(info["mounts"], list)
+
+
+class PowerToolsTests(TempTree):
+    def test_content_search(self):
+        self.make("a/code.py", b"print('hello')\n# TODO fix\n")
+        self.make("b/notes.txt", b"nothing here\ntodo later\n")
+        self.make("c/binary.bin", b"\x00TODO")
+        self.make("d/big.txt", b"TODO" * 100)
+        found = core.search_file_contents(self.root, "TODO")
+        self.assertEqual(
+            {os.path.basename(match.path) for match in found},
+            {"code.py", "notes.txt", "big.txt"},
+        )
+        by_name = {os.path.basename(match.path): match for match in found}
+        self.assertEqual(by_name["code.py"].line, 2)
+        self.assertIn("TODO", by_name["code.py"].text)
+        # case sensitive only finds the upper-case lines
+        self.assertEqual(
+            {m.path for m in core.search_file_contents(self.root, "TODO", case_sensitive=True)},
+            {
+                os.path.join(self.root, "a", "code.py"),
+                os.path.join(self.root, "d", "big.txt"),
+            },
+        )
+        # extension filter
+        self.assertEqual(
+            [m.path for m in core.search_file_contents(self.root, "todo", extensions=["py"])],
+            [os.path.join(self.root, "a", "code.py")],
+        )
+        # size limit skips the big file
+        self.assertEqual(
+            len(core.search_file_contents(self.root, "TODO", max_file_size=10)),
+            0,
+        )
+        # empty query and cancellation
+        self.assertEqual(core.search_file_contents(self.root, "  "), [])
+        event = threading.Event()
+        event.set()
+        with self.assertRaises(core.ScanCancelled):
+            core.search_file_contents(self.root, "TODO", stop_event=event)
+
+    def test_find_junk(self):
+        broken = os.path.join(self.root, "broken")
+        os.symlink("/nonexistent-target-xyz", broken)
+        target = self.make("target.txt", b"x")
+        os.symlink(target, os.path.join(self.root, "good"))
+        os.mkfifo(os.path.join(self.root, "pipe"))
+        sock_path = os.path.join(self.root, "app.sock")
+        sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        sock.bind(sock_path)
+        sock.close()
+        self.make("empty.txt", b"")
+        self.make("normal.txt", b"x")
+        kinds = {(item.kind, os.path.basename(item.path)) for item in core.find_junk(self.root)}
+        self.assertIn(("Broken symlink", "broken"), kinds)
+        self.assertIn(("Named pipe", "pipe"), kinds)
+        self.assertIn(("Socket", "app.sock"), kinds)
+        self.assertIn(("Empty file", "empty.txt"), kinds)
+        self.assertNotIn(("Broken symlink", "good"), kinds)
+        self.assertNotIn(("Empty file", "normal.txt"), kinds)
+        broken_item = next(i for i in core.find_junk(self.root) if i.path == broken)
+        self.assertEqual(broken_item.detail, "/nonexistent-target-xyz")
+        without_empty = core.find_junk(self.root, include_empty_files=False)
+        self.assertFalse(any(item.kind == "Empty file" for item in without_empty))
+
+    def test_old_files(self):
+        old = self.make("old.txt", b"x" * 100)
+        self.make("new.txt", b"x" * 100)
+        stamp = time.time() - 400 * 86400
+        os.utime(old, (stamp, stamp))
+        found = core.find_old_files(self.root, older_than_days=100, min_bytes=50)
+        self.assertEqual([path for path, _size, _mtime in found], [old])
+        self.assertEqual(found[0][1], 100)
+        self.assertEqual(
+            core.find_old_files(self.root, older_than_days=100, min_bytes=1000), []
+        )
+
+    def test_type_breakdown(self):
+        self.make("a/one.txt", b"a" * 10)
+        self.make("a/two.txt", b"b" * 20)
+        self.make("b/three.bin", b"c" * 5)
+        self.make("b/README", b"d" * 3)
+        rows = {ext: (count, size) for ext, count, size in core.type_breakdown(self.root)}
+        self.assertEqual(rows[".txt"], (2, 30))
+        self.assertEqual(rows[".bin"], (1, 5))
+        self.assertEqual(rows["(no extension)"], (1, 3))
+        self.assertEqual(core.type_breakdown(self.root)[0][0], ".txt")
+
+    def test_large_dirs(self):
+        self.make("a/b/big.bin", b"x" * 1000)
+        self.make("a/small.bin", b"y" * 10)
+        self.make("c/other.bin", b"z" * 100)
+        rows = dict(core.find_large_dirs(self.root))
+        self.assertEqual(rows[self.root], 1110)
+        self.assertEqual(rows[os.path.join(self.root, "a")], 1010)
+        self.assertEqual(rows[os.path.join(self.root, "a", "b")], 1000)
+        self.assertEqual(
+            core.find_large_dirs(self.root, min_bytes=500, limit=1),
+            [(self.root, 1110)],
+        )
+
+    def test_compare_trees(self):
+        left = os.path.join(self.root, "left")
+        right = os.path.join(self.root, "right")
+        self.make("left/same.txt", b"same")
+        self.make("right/same.txt", b"same")
+        self.make("left/only-left.txt", b"L")
+        self.make("right/only-right.txt", b"R")
+        self.make("left/diff.txt", b"short")
+        self.make("right/diff.txt", b"much longer")
+        result = core.compare_trees(left, right)
+        self.assertEqual(result.only_left, ["only-left.txt"])
+        self.assertEqual(result.only_right, ["only-right.txt"])
+        self.assertEqual(result.different, ["diff.txt"])
+        self.assertEqual(result.same, 1)
+        self.assertEqual(result.total_differences, 3)
+        # date mode also notices a touched file with an identical size
+        os.utime(os.path.join(left, "same.txt"), (1, 1))
+        self.assertEqual(
+            core.compare_trees(left, right, mode="date").different,
+            ["diff.txt", "same.txt"],
+        )
+        # content mode catches equal-size edits
+        self.make("left/diff.txt", b"12345")
+        self.make("right/diff.txt", b"67890")
+        self.assertEqual(
+            core.compare_trees(left, right, mode="content").different, ["diff.txt"]
+        )
+        empty = core.compare_trees(os.path.join(self.root, "missing"), right)
+        self.assertEqual(empty.only_left, [])
+        self.assertEqual(len(empty.only_right), 3)
 
 
 class V2ReportSettingsTests(TempTree):

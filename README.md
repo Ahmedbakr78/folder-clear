@@ -105,7 +105,7 @@ Typical uses:
 | Move / copy | To any destination, with conflict skipping |
 | Rename | Single rename or bulk rename with `{name}` `{ext}` `{n}` and live preview |
 | Create | New folder / new empty file |
-| Permissions | Mode bits, owner and group (pkexec when needed) |
+| Permissions | Mode bits, owner and group, optionally applied recursively to a whole folder (pkexec when needed) |
 | Preview / edit | Text editor with UTF-8 validation, image viewer |
 | Checksums | SHA-256 and MD5, streamed, copyable |
 | Compress | `.tar.gz`, `.tar.xz` or `.zip` |
@@ -118,9 +118,16 @@ Typical uses:
 
 | Tool | What it does |
 | --- | --- |
+| Content search | Finds text inside files: case-sensitive option, extension filter, per-file size cap, line numbers |
 | Duplicate finder | Groups by size, hashes candidates, ignores hard links, shows reclaimable space |
 | Empty-folder finder | Finds empty trees (parents included) and removes them deepest-first with `rmdir` |
 | Big-file finder | Adjustable minimum size, up to 300 largest files, reveal or trash |
+| Biggest-folders ranking | Weighs every directory in one pass and ranks the heaviest |
+| Type breakdown | Per-extension file counts and total size, largest first |
+| Old-file finder | Age and minimum-size filters, oldest first, trash in bulk |
+| Junk finder | Broken symlinks, sockets, named pipes, device nodes and 0-byte files |
+| Folder comparison | Compare two trees by size, size + date, or content hash |
+| Mount manager | Every real mount with usage; unmounts FUSE directly and system mounts via `pkexec` |
 | Trash manager | Lists the freedesktop Trash, restores items (renaming conflicts), empties it |
 | Docker manager | Images, containers, volumes, build cache: filter, delete, prune, pkexec mode, command log |
 | Checksum viewer | Background hashing with a stop button |

@@ -32,7 +32,7 @@ from datetime import datetime
 from typing import Callable, Iterable, Optional
 
 APP_NAME = "Folder Clear"
-APP_VERSION = "2.2.4"
+APP_VERSION = "2.3.0"
 APP_ID = "io.github.ahmedbakr78.FolderClear"
 APP_DIR_NAME = "folder-clear"
 
@@ -1179,6 +1179,378 @@ def find_large_files(
 
     largest = heapq.nlargest(limit, candidates())
     return [(path, size) for size, path in largest]
+
+
+@dataclass
+class ContentMatch:
+    """One matching line found by :func:`search_file_contents`."""
+
+    path: str
+    line: int
+    text: str
+
+
+def search_file_contents(
+    root: str,
+    query: str,
+    case_sensitive: bool = False,
+    extensions: Optional[Iterable[str]] = None,
+    max_file_size: int = 8 * 1024 * 1024,
+    limit: int = 2000,
+    stop_event: Optional[threading.Event] = None,
+) -> list[ContentMatch]:
+    """Search for *query* inside text files below *root*.
+
+    Files larger than *max_file_size* and binary files (a NUL byte in the
+    first 8 KB) are skipped so the search stays fast and safe.  *extensions*
+    limits the walk to the given suffixes (``"py"`` or ``".py"``).  Matching
+    lines are returned with their 1-based line number.
+    """
+    root = normalize_path(root)
+    query = query.strip()
+    if not query:
+        return []
+    suffixes: Optional[set[str]] = None
+    if extensions:
+        suffixes = {
+            (ext.strip() if ext.strip().startswith(".") else "." + ext.strip()).lower()
+            for ext in extensions
+            if ext.strip()
+        }
+        if not suffixes:
+            suffixes = None
+    needle = query if case_sensitive else query.lower()
+    pseudo = pseudo_mountpoints()
+    matches: list[ContentMatch] = []
+    for dirpath, dirnames, filenames in os.walk(
+        root, topdown=True, onerror=lambda _e: None, followlinks=False
+    ):
+        _check_stop(stop_event)
+        if pseudo:
+            dirnames[:] = [
+                d
+                for d in dirnames
+                if not is_pseudo_path(os.path.join(dirpath, d), pseudo)
+            ]
+        for name in filenames:
+            _check_stop(stop_event)
+            if suffixes is not None and os.path.splitext(name)[1].lower() not in suffixes:
+                continue
+            path = os.path.join(dirpath, name)
+            try:
+                st = os.lstat(path)
+            except OSError:
+                continue
+            if (
+                not stat.S_ISREG(st.st_mode)
+                or st.st_size == 0
+                or st.st_size > max_file_size
+            ):
+                continue
+            try:
+                with open(path, "rb") as fh:
+                    if b"\x00" in fh.read(8192):
+                        continue
+                    fh.seek(0)
+                    for number, raw in enumerate(fh, start=1):
+                        if stop_event is not None and stop_event.is_set():
+                            raise ScanCancelled()
+                        if len(raw) > 65536:
+                            raw = raw[:65536]
+                        text = raw.decode("utf-8", errors="replace")
+                        haystack = text if case_sensitive else text.lower()
+                        if needle in haystack:
+                            snippet = text.strip()
+                            if len(snippet) > 240:
+                                snippet = snippet[:240] + "..."
+                            matches.append(ContentMatch(path, number, snippet))
+                            if len(matches) >= limit:
+                                return matches
+            except OSError:
+                continue
+    return matches
+
+
+@dataclass
+class JunkItem:
+    """A leftover entry found by :func:`find_junk`."""
+
+    kind: str
+    path: str
+    detail: str = ""
+
+
+def find_junk(
+    root: str,
+    include_empty_files: bool = True,
+    limit: int = 5000,
+    stop_event: Optional[threading.Event] = None,
+) -> list[JunkItem]:
+    """Find broken symlinks, sockets, pipes, device nodes and empty files."""
+    root = normalize_path(root)
+    pseudo = pseudo_mountpoints()
+    items: list[JunkItem] = []
+    stack = [root]
+    while stack:
+        _check_stop(stop_event)
+        directory = stack.pop()
+        try:
+            with os.scandir(directory) as iterator:
+                entries = list(iterator)
+        except OSError:
+            continue
+        for entry in entries:
+            try:
+                st = entry.stat(follow_symlinks=False)
+            except OSError:
+                continue
+            path = entry.path
+            if stat.S_ISLNK(st.st_mode):
+                try:
+                    target = os.readlink(path)
+                except OSError:
+                    target = ""
+                try:
+                    os.stat(path)
+                except OSError:
+                    items.append(JunkItem("Broken symlink", path, target))
+            elif stat.S_ISSOCK(st.st_mode):
+                items.append(JunkItem("Socket", path))
+            elif stat.S_ISFIFO(st.st_mode):
+                items.append(JunkItem("Named pipe", path))
+            elif stat.S_ISBLK(st.st_mode) or stat.S_ISCHR(st.st_mode):
+                items.append(JunkItem("Device file", path))
+            elif stat.S_ISDIR(st.st_mode):
+                if pseudo and is_pseudo_path(path, pseudo):
+                    continue
+                stack.append(path)
+            elif (
+                include_empty_files
+                and stat.S_ISREG(st.st_mode)
+                and st.st_size == 0
+            ):
+                items.append(JunkItem("Empty file", path))
+            if len(items) >= limit:
+                items.sort(key=lambda item: (item.kind, item.path))
+                return items
+    items.sort(key=lambda item: (item.kind, item.path))
+    return items
+
+
+def find_old_files(
+    root: str,
+    older_than_days: int = 180,
+    min_bytes: int = 0,
+    limit: int = 1000,
+    stop_event: Optional[threading.Event] = None,
+) -> list[tuple[str, int, float]]:
+    """Return the oldest regular files as ``(path, size, mtime)``.
+
+    Only files untouched for at least *older_than_days* days and at least
+    *min_bytes* large are considered.  Oldest comes first.
+    """
+    root = normalize_path(root)
+    cutoff = time.time() - max(0, int(older_than_days)) * 86400
+    pseudo = pseudo_mountpoints()
+
+    def candidates():
+        for dirpath, dirnames, filenames in os.walk(
+            root, topdown=True, onerror=lambda _e: None, followlinks=False
+        ):
+            _check_stop(stop_event)
+            if pseudo:
+                dirnames[:] = [
+                    d
+                    for d in dirnames
+                    if not is_pseudo_path(os.path.join(dirpath, d), pseudo)
+                ]
+            for name in filenames:
+                path = os.path.join(dirpath, name)
+                try:
+                    st = os.lstat(path)
+                except OSError:
+                    continue
+                if (
+                    stat.S_ISREG(st.st_mode)
+                    and st.st_mtime <= cutoff
+                    and st.st_size >= min_bytes
+                ):
+                    yield (st.st_mtime, path, st.st_size)
+
+    oldest = heapq.nsmallest(limit, candidates())
+    return [(path, size, mtime) for mtime, path, size in oldest]
+
+
+def type_breakdown(
+    root: str, stop_event: Optional[threading.Event] = None
+) -> list[tuple[str, int, int]]:
+    """Group every regular file below *root* by extension.
+
+    Returns ``(extension, file count, total size)`` sorted by size, largest
+    first.  Files without an extension are grouped as ``(no extension)``.
+    """
+    root = normalize_path(root)
+    pseudo = pseudo_mountpoints()
+    totals: dict[str, list[int]] = {}
+    for dirpath, dirnames, filenames in os.walk(
+        root, topdown=True, onerror=lambda _e: None, followlinks=False
+    ):
+        _check_stop(stop_event)
+        if pseudo:
+            dirnames[:] = [
+                d
+                for d in dirnames
+                if not is_pseudo_path(os.path.join(dirpath, d), pseudo)
+            ]
+        for name in filenames:
+            path = os.path.join(dirpath, name)
+            try:
+                st = os.lstat(path)
+            except OSError:
+                continue
+            if not stat.S_ISREG(st.st_mode):
+                continue
+            extension = os.path.splitext(name)[1].lower() or "(no extension)"
+            record = totals.setdefault(extension, [0, 0])
+            record[0] += 1
+            record[1] += st.st_size
+    rows = [(ext, count, size) for ext, (count, size) in totals.items()]
+    rows.sort(key=lambda row: (-row[2], row[0]))
+    return rows
+
+
+def find_large_dirs(
+    root: str,
+    min_bytes: int = 0,
+    limit: int = 200,
+    stop_event: Optional[threading.Event] = None,
+) -> list[tuple[str, int]]:
+    """Return the biggest directories below *root* as ``(path, size)``.
+
+    Every file is counted once, then summed up through its parent folders in
+    a single pass - no repeated scans of the same subtree.
+    """
+    root = normalize_path(root)
+    pseudo = pseudo_mountpoints()
+    own: dict[str, int] = {}
+    order: list[str] = []
+    for dirpath, dirnames, filenames in os.walk(
+        root, topdown=True, onerror=lambda _e: None, followlinks=False
+    ):
+        _check_stop(stop_event)
+        if pseudo:
+            dirnames[:] = [
+                d
+                for d in dirnames
+                if not is_pseudo_path(os.path.join(dirpath, d), pseudo)
+            ]
+        order.append(dirpath)
+        total = 0
+        for name in filenames:
+            path = os.path.join(dirpath, name)
+            try:
+                st = os.lstat(path)
+            except OSError:
+                continue
+            if stat.S_ISREG(st.st_mode):
+                total += st.st_size
+        own[dirpath] = total
+
+    totals = dict(own)
+    for directory in sorted(order, key=lambda path: path.count(os.sep), reverse=True):
+        parent = os.path.dirname(directory)
+        if parent != directory and parent in totals:
+            totals[parent] += totals[directory]
+    rows = [(size, path) for path, size in totals.items() if size >= min_bytes]
+    largest = heapq.nlargest(limit, rows)
+    return [(path, size) for size, path in largest]
+
+
+@dataclass
+class CompareResult:
+    """The differences between two folder trees."""
+
+    only_left: list[str]
+    only_right: list[str]
+    different: list[str]
+    same: int = 0
+
+    @property
+    def total_differences(self) -> int:
+        return len(self.only_left) + len(self.only_right) + len(self.different)
+
+
+def _tree_records(
+    root: str, stop_event: Optional[threading.Event]
+) -> dict[str, tuple[str, int, float]]:
+    records: dict[str, tuple[str, int, float]] = {}
+    if not os.path.isdir(root) or os.path.islink(root):
+        return records
+    pseudo = pseudo_mountpoints()
+    for dirpath, dirnames, filenames in os.walk(
+        root, topdown=True, onerror=lambda _e: None, followlinks=False
+    ):
+        _check_stop(stop_event)
+        if pseudo:
+            dirnames[:] = [
+                d
+                for d in dirnames
+                if not is_pseudo_path(os.path.join(dirpath, d), pseudo)
+            ]
+        for name in filenames:
+            path = os.path.join(dirpath, name)
+            try:
+                st = os.lstat(path)
+            except OSError:
+                continue
+            relative = os.path.relpath(path, root)
+            if stat.S_ISREG(st.st_mode):
+                records[relative] = ("file", st.st_size, st.st_mtime)
+            elif stat.S_ISLNK(st.st_mode):
+                records[relative] = ("link", -1, st.st_mtime)
+    return records
+
+
+def compare_trees(
+    left: str,
+    right: str,
+    mode: str = "size",
+    stop_event: Optional[threading.Event] = None,
+) -> CompareResult:
+    """Compare two folder trees by relative path.
+
+    ``mode`` is ``size`` (fastest), ``date`` (size and modification time) or
+    ``content`` (same-size files are hashed).  Symlinks are compared as
+    entries, never followed.
+    """
+    left = normalize_path(left)
+    right = normalize_path(right)
+    left_map = _tree_records(left, stop_event)
+    right_map = _tree_records(right, stop_event)
+    only_left = sorted(set(left_map) - set(right_map))
+    only_right = sorted(set(right_map) - set(left_map))
+    common = set(left_map) & set(right_map)
+    different: list[str] = []
+    same = 0
+    for relative in sorted(common):
+        _check_stop(stop_event)
+        left_kind, left_size, left_mtime = left_map[relative]
+        right_kind, right_size, right_mtime = right_map[relative]
+        changed = left_kind != right_kind or left_size != right_size
+        if not changed and mode == "date":
+            changed = abs(left_mtime - right_mtime) > 1.0
+        elif not changed and mode == "content" and left_kind == "file":
+            try:
+                changed = hash_file(
+                    os.path.join(left, relative), stop_event=stop_event
+                ) != hash_file(os.path.join(right, relative), stop_event=stop_event)
+            except OSError:
+                changed = True
+        if changed:
+            different.append(relative)
+        else:
+            same += 1
+    return CompareResult(only_left, only_right, different, same)
 
 
 def read_text_preview(

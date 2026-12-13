@@ -699,12 +699,22 @@ class PermissionsDialog(Gtk.Dialog):
         owner_row.pack_start(self._group, True, True, 0)
         box.pack_start(owner_row, False, False, 0)
 
+        self._recursive = None
+        if info.is_dir:
+            self._recursive = Gtk.CheckButton(
+                label="Apply to everything inside this folder (recursive)"
+            )
+            box.pack_start(self._recursive, False, False, 0)
+
         note = Gtk.Label()
         note.set_xalign(0)
         note.set_markup("<i>Changing owner or group requires administrator rights.</i>")
         note.set_line_wrap(True)
         box.pack_start(note, False, False, 0)
         self.show_all()
+
+    def is_recursive(self) -> bool:
+        return self._recursive is not None and self._recursive.get_active()
 
     def _on_bit_toggled(self, _widget):
         if self._updating:
@@ -824,7 +834,7 @@ FEATURE_CATALOG = (
             "Multi-select with checkboxes or row selection",
             "Trash (recoverable) or permanent delete with mandatory confirmation",
             "Move, copy, rename and bulk rename with a live preview",
-            "Create folders and files, edit permissions and ownership",
+            "Create folders and files, edit permissions and ownership (recursively too)",
             "Compress to tar.gz / tar.xz / zip and extract safely",
             "SHA-256 / MD5 checksums for any file",
             "Preview and edit text files, view images",
@@ -835,14 +845,22 @@ FEATURE_CATALOG = (
         "Power tools",
         "applications-utilities-symbolic",
         (
+            "Content search inside files (case, extension and size filters)",
             "Duplicate finder (size + content hash, hard-link aware)",
             "Empty-folder finder with one-click cleanup",
             "Big-file finder with adjustable minimum size",
+            "Biggest-folders ranking from a single weighing pass",
+            "File-type breakdown with per-extension size totals",
+            "Old-file finder with age and minimum-size filters",
+            "Junk finder: broken symlinks, sockets, pipes, device nodes, empty files",
+            "Folder comparison: size, size + date, or content hash",
+            "Mount manager with a safe unmount action",
             "Freedesktop Trash manager: restore or empty deleted files",
             "Docker manager: images, containers, volumes, build cache, prune",
             "Matrix device sync: share files and activity in real time (optional, experimental)",
             "System information: account, groups, kernel, distro, mounts",
             "Bookmark manager and JSON / CSV / Markdown report export",
+            "CSV export from every tool result",
             "Zenity fallback for minimal systems without GTK",
         ),
     ),
@@ -1666,6 +1684,676 @@ class LargeFilesDialog(Gtk.Dialog):
         self._stop.set()
         self.destroy()
         self._window._delete_targets(True, paths=paths)
+
+
+class ToolDialog(Gtk.Dialog):
+    """Shared skeleton for the background-scan tool dialogs.
+
+    Subclasses declare their columns, build optional filter widgets and
+    implement :meth:`scan` (worker thread), :meth:`add_rows` and
+    :meth:`summary` (main thread).  The base class supplies Scan/Stop,
+    Reveal, Trash/Delete and CSV export.
+    """
+
+    TITLE = "Tool"
+    COLUMNS: tuple[tuple[str, str], ...] = (("Path", "text"),)
+    PATH_COLUMN = 0
+    WIDTH = 940
+    HEIGHT = 600
+    AUTO_SCAN = True
+    SHOW_REVEAL = True
+    SHOW_DELETE = True
+    DELETE_LABEL = "Trash Selected"
+    DELETE_TRASH = True
+
+    def __init__(self, parent, root: str):
+        super().__init__()
+        self._window = parent
+        self._root = root
+        self._stop = threading.Event()
+        self._alive = True
+        self.set_title(f"{self.TITLE} - {root}")
+        self.set_transient_for(parent)
+        self.set_modal(True)
+        self.set_default_size(self.WIDTH, self.HEIGHT)
+        self.add_button("Close", Gtk.ResponseType.CLOSE)
+        self.connect("destroy", self._on_destroyed)
+        box = _dialog_box(self)
+
+        filters = self.build_filters()
+        if filters is not None:
+            box.pack_start(filters, False, False, 0)
+
+        actions = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        self._scan_button = make_button(label="Scan", icon="view-refresh-symbolic")
+        self._scan_button.connect("clicked", lambda _b: self.start_scan())
+        actions.pack_start(self._scan_button, False, False, 0)
+        stop = make_button(label="Stop", icon="process-stop-symbolic")
+        stop.connect("clicked", lambda _b: self._stop.set())
+        actions.pack_start(stop, False, False, 0)
+        for widget in self.build_actions():
+            actions.pack_start(widget, False, False, 0)
+        if self.SHOW_REVEAL:
+            reveal = make_button(label="Reveal", icon="edit-find-symbolic")
+            reveal.connect("clicked", lambda _b: self._reveal())
+            actions.pack_start(reveal, False, False, 0)
+        if self.SHOW_DELETE:
+            delete = make_button(
+                label=self.DELETE_LABEL,
+                icon="user-trash-symbolic" if self.DELETE_TRASH else "edit-delete-symbolic",
+                style="danger",
+            )
+            delete.connect("clicked", lambda _b: self._delete())
+            actions.pack_start(delete, False, False, 0)
+        export = make_button(label="Export...", icon="document-save-symbolic")
+        export.connect("clicked", lambda _b: self._export())
+        actions.pack_end(export, False, False, 0)
+        box.pack_start(actions, False, False, 0)
+
+        self._status = make_label("", dim=True)
+        box.pack_start(self._status, False, False, 0)
+
+        types = tuple(
+            GObject.TYPE_INT64
+            if kind in ("size", "count")
+            else (GObject.TYPE_DOUBLE if kind in ("date", "age") else GObject.TYPE_STRING)
+            for _header, kind in self.COLUMNS
+        )
+        self._store = Gtk.ListStore(*types)
+        self._tree = Gtk.TreeView(model=self._store)
+        for index, (header, kind) in enumerate(self.COLUMNS):
+            renderer = Gtk.CellRendererText()
+            if kind in ("size", "count"):
+                renderer.set_property("xalign", 1.0)
+            if kind == "text":
+                renderer.set_property("ellipsize", Pango.EllipsizeMode.MIDDLE)
+            column = Gtk.TreeViewColumn(header, renderer)
+            column.set_cell_data_func(renderer, self._render_cell, (index, kind))
+            column.set_sort_column_id(index)
+            column.set_resizable(True)
+            column.set_expand(kind == "text")
+            self._tree.append_column(column)
+        self._tree.get_selection().set_mode(Gtk.SelectionMode.MULTIPLE)
+        self._tree.connect("row-activated", self._on_row_activated)
+        scroll = Gtk.ScrolledWindow()
+        scroll.set_policy(Gtk.PolicyType.AUTOMATIC, Gtk.PolicyType.AUTOMATIC)
+        scroll.add(self._tree)
+        box.pack_start(scroll, True, True, 0)
+
+        self.show_all()
+        if self.AUTO_SCAN:
+            self.start_scan()
+
+    # -- hooks ------------------------------------------------------------
+
+    def build_filters(self):
+        return None
+
+    def build_actions(self):
+        return []
+
+    def scan(self, stop_event):
+        raise NotImplementedError
+
+    def add_rows(self, data):
+        raise NotImplementedError
+
+    def summary(self, data) -> str:
+        return "Scan finished."
+
+    def can_scan(self) -> bool:
+        return True
+
+    def scanning_text(self) -> str:
+        return f"Scanning {self._root} ..."
+
+    def path_for_iter(self, model, tree_iter) -> str:
+        return model.get_value(tree_iter, self.PATH_COLUMN)
+
+    # -- generic behaviour ------------------------------------------------
+
+    def _on_destroyed(self, *_args):
+        self._alive = False
+        self._stop.set()
+
+    @staticmethod
+    def _render_cell(_column, cell, model, tree_iter, data):
+        index, kind = data
+        value = model.get_value(tree_iter, index)
+        if kind == "size":
+            cell.set_property("text", core.human_size(value))
+        elif kind == "date":
+            cell.set_property("text", core.format_time(value))
+        elif kind == "age":
+            days = max(0, int((time.time() - value) / 86400))
+            cell.set_property("text", f"{days} d")
+        elif kind == "count":
+            cell.set_property("text", f"{int(value):,}")
+        else:
+            cell.set_property("text", value or "")
+
+    def start_scan(self):
+        if not self._alive or not self.can_scan():
+            return
+        self._stop.set()
+        self._stop = threading.Event()
+        event = self._stop
+        self._store.clear()
+        self._scan_button.set_sensitive(False)
+        self._status.set_text(self.scanning_text())
+
+        def work():
+            error = None
+            try:
+                data = self.scan(event)
+            except core.ScanCancelled:
+                data = None
+            except Exception as exc:  # reported in the dialog, never crashes the app
+                data = None
+                error = str(exc)
+            GLib.idle_add(self._finish, data, event, error)
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def _finish(self, data, event, error) -> bool:
+        if not self._alive or event is not self._stop:
+            return False
+        self._scan_button.set_sensitive(True)
+        if error:
+            self._status.set_text(f"Scan failed: {error}")
+            return False
+        if data is None:
+            self._status.set_text("Scan stopped.")
+            return False
+        self.add_rows(data)
+        self._status.set_text(self.summary(data))
+        return False
+
+    def _selected_paths(self) -> list[str]:
+        model, rows = self._tree.get_selection().get_selected_rows()
+        paths = []
+        for tree_path in rows:
+            tree_iter = model.get_iter(tree_path)
+            if tree_iter is not None:
+                value = self.path_for_iter(model, tree_iter)
+                if value:
+                    paths.append(value)
+        return paths
+
+    def _reveal(self):
+        paths = self._selected_paths()
+        if paths:
+            self._window._reveal_path(paths[0])
+
+    def _on_row_activated(self, _tree, tree_path, _column):
+        tree_iter = self._store.get_iter(tree_path)
+        if tree_iter is not None:
+            path = self.path_for_iter(self._store, tree_iter)
+            if path:
+                self._window._reveal_path(path)
+
+    def _delete(self):
+        paths = self._selected_paths()
+        if not paths:
+            return
+        self._stop.set()
+        self.destroy()
+        self._window._delete_targets(self.DELETE_TRASH, paths=paths)
+
+    @staticmethod
+    def _csv_field(value) -> str:
+        text = str(value)
+        if any(character in text for character in ',"\n'):
+            return '"' + text.replace('"', '""') + '"'
+        return text
+
+    def _export(self):
+        dialog = Gtk.FileChooserDialog(
+            "Export results",
+            self,
+            Gtk.FileChooserAction.SAVE,
+            ("Cancel", Gtk.ResponseType.CANCEL, "Save", Gtk.ResponseType.OK),
+        )
+        dialog.set_do_overwrite_confirmation(True)
+        dialog.set_current_name(
+            "folder-clear-" + self.TITLE.lower().replace(" ", "-") + ".csv"
+        )
+        response = dialog.run()
+        path = dialog.get_filename() if response == Gtk.ResponseType.OK else None
+        dialog.destroy()
+        if not path:
+            return
+        try:
+            with open(path, "w", encoding="utf-8", newline="") as handle:
+                handle.write(
+                    ",".join(self._csv_field(header) for header, _kind in self.COLUMNS)
+                    + "\n"
+                )
+                for row in self._store:
+                    fields = []
+                    for index, (_header, kind) in enumerate(self.COLUMNS):
+                        raw = row[index]
+                        if kind == "size":
+                            text = core.human_size(raw)
+                        elif kind == "date":
+                            text = core.format_time(raw)
+                        elif kind == "age":
+                            text = f"{max(0, int((time.time() - raw) / 86400))} d"
+                        else:
+                            text = raw
+                        fields.append(self._csv_field(text))
+                    handle.write(",".join(fields) + "\n")
+        except OSError as exc:
+            self._window._show_message(Gtk.MessageType.ERROR, "Export failed", str(exc))
+            return
+        self._status.set_text(f"Exported to {path}")
+
+
+class ContentSearchDialog(ToolDialog):
+    """Search text inside the files below the current folder."""
+
+    TITLE = "Content Search"
+    COLUMNS = (("File", "text"), ("Line", "count"), ("Match", "text"))
+    PATH_COLUMN = 0
+    AUTO_SCAN = False
+
+    def build_filters(self):
+        row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        self._query = Gtk.Entry()
+        self._query.set_placeholder_text("Text to find inside files...")
+        self._query.set_hexpand(True)
+        self._query.connect("activate", lambda _e: self.start_scan())
+        row.pack_start(self._query, True, True, 0)
+        self._case = Gtk.CheckButton(label="Match case")
+        row.pack_start(self._case, False, False, 0)
+        row.pack_start(make_label("Only types:"), False, False, 0)
+        self._extensions = Gtk.Entry()
+        self._extensions.set_width_chars(14)
+        self._extensions.set_placeholder_text("py, txt ...")
+        self._extensions.set_tooltip_text("Comma-separated extensions; empty means every file")
+        row.pack_start(self._extensions, False, False, 0)
+        row.pack_start(make_label("Max file size:"), False, False, 0)
+        self._max_size = Gtk.SpinButton.new_with_range(1, 512, 1)
+        self._max_size.set_value(8)
+        row.pack_start(self._max_size, False, False, 0)
+        row.pack_start(make_label("MB"), False, False, 0)
+        return row
+
+    def can_scan(self) -> bool:
+        if not self._query.get_text().strip():
+            self._status.set_text("Type the text you want to find first.")
+            return False
+        return True
+
+    def scanning_text(self) -> str:
+        return f"Searching inside files below {self._root} ..."
+
+    def scan(self, stop_event):
+        extensions = (
+            self._extensions.get_text().replace(",", " ").replace(";", " ").split()
+        )
+        return core.search_file_contents(
+            self._root,
+            self._query.get_text(),
+            case_sensitive=self._case.get_active(),
+            extensions=extensions or None,
+            max_file_size=int(self._max_size.get_value()) * 1024 * 1024,
+            stop_event=stop_event,
+        )
+
+    def add_rows(self, matches):
+        for match in matches:
+            self._store.append((match.path, match.line, match.text))
+
+    def summary(self, matches) -> str:
+        if not matches:
+            return "No matching text found."
+        files = len({match.path for match in matches})
+        return f"{len(matches)} matching line(s) in {files} file(s)."
+
+
+class JunkFinderDialog(ToolDialog):
+    """Broken links, sockets, pipes, device nodes and empty files."""
+
+    TITLE = "Junk Finder"
+    COLUMNS = (("Type", "text"), ("Path", "text"), ("Details", "text"))
+    PATH_COLUMN = 1
+    DELETE_LABEL = "Delete Selected"
+    DELETE_TRASH = False
+
+    def build_filters(self):
+        self._empty = Gtk.CheckButton(label="Include empty (0-byte) files")
+        self._empty.set_active(True)
+        return _action_row(self._empty)
+
+    def scan(self, stop_event):
+        return core.find_junk(
+            self._root,
+            include_empty_files=self._empty.get_active(),
+            stop_event=stop_event,
+        )
+
+    def add_rows(self, items):
+        for item in items:
+            self._store.append((item.kind, item.path, item.detail))
+
+    def summary(self, items) -> str:
+        if not items:
+            return "Nothing left over - this tree is clean."
+        counts: dict[str, int] = {}
+        for item in items:
+            counts[item.kind] = counts.get(item.kind, 0) + 1
+        detail = ", ".join(f"{count} {kind.lower()}" for kind, count in sorted(counts.items()))
+        return f"{len(items)} leftover item(s): {detail}."
+
+
+class OldFilesDialog(ToolDialog):
+    """Files untouched for a long time, oldest first."""
+
+    TITLE = "Old Files"
+    COLUMNS = (("Last Modified", "age"), ("Size", "size"), ("Path", "text"))
+    PATH_COLUMN = 2
+
+    def build_filters(self):
+        row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        row.pack_start(make_label("Older than:"), False, False, 0)
+        self._days = Gtk.SpinButton.new_with_range(1, 3650, 1)
+        self._days.set_value(180)
+        row.pack_start(self._days, False, False, 0)
+        row.pack_start(make_label("days, at least:"), False, False, 0)
+        self._min_size = Gtk.SpinButton.new_with_range(0, 1024 * 1024, 1)
+        self._min_size.set_value(1)
+        row.pack_start(self._min_size, False, False, 0)
+        row.pack_start(make_label("MB"), False, False, 0)
+        return row
+
+    def scanning_text(self) -> str:
+        return f"Looking for old files below {self._root} ..."
+
+    def scan(self, stop_event):
+        return core.find_old_files(
+            self._root,
+            older_than_days=int(self._days.get_value()),
+            min_bytes=int(self._min_size.get_value()) * 1024 * 1024,
+            stop_event=stop_event,
+        )
+
+    def add_rows(self, files):
+        for path, size, mtime in files:
+            self._store.append((mtime, size, path))
+
+    def summary(self, files) -> str:
+        if not files:
+            return "No files match these filters."
+        total = sum(size for _path, size, _mtime in files)
+        return f"{len(files)} old file(s) - {core.human_size(total)} in total."
+
+
+class TypeBreakdownDialog(ToolDialog):
+    """Disk usage grouped by file extension."""
+
+    TITLE = "Type Breakdown"
+    COLUMNS = (("Type", "text"), ("Files", "count"), ("Total Size", "size"))
+    SHOW_REVEAL = False
+    SHOW_DELETE = False
+
+    def scan(self, stop_event):
+        return core.type_breakdown(self._root, stop_event)
+
+    def add_rows(self, rows):
+        for extension, count, size in rows:
+            self._store.append((extension, count, size))
+
+    def summary(self, rows) -> str:
+        if not rows:
+            return "No regular files found."
+        files = sum(count for _ext, count, _size in rows)
+        total = sum(size for _ext, _count, size in rows)
+        return f"{files} file(s) in {len(rows)} type(s) - {core.human_size(total)}."
+
+
+class LargeDirsDialog(ToolDialog):
+    """The folders that hold the most data below the current folder."""
+
+    TITLE = "Biggest Folders"
+    COLUMNS = (("Size", "size"), ("Folder", "text"))
+    PATH_COLUMN = 1
+
+    def build_filters(self):
+        row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        row.pack_start(make_label("Minimum size:"), False, False, 0)
+        self._min_size = Gtk.SpinButton.new_with_range(0, 1024 * 1024, 1)
+        self._min_size.set_value(10)
+        row.pack_start(self._min_size, False, False, 0)
+        row.pack_start(make_label("MB"), False, False, 0)
+        return row
+
+    def scanning_text(self) -> str:
+        return f"Weighing every folder below {self._root} ..."
+
+    def scan(self, stop_event):
+        return core.find_large_dirs(
+            self._root,
+            min_bytes=int(self._min_size.get_value()) * 1024 * 1024,
+            stop_event=stop_event,
+        )
+
+    def add_rows(self, rows):
+        for path, size in rows:
+            self._store.append((size, path))
+
+    def summary(self, rows) -> str:
+        if not rows:
+            return "No folder is above the minimum size."
+        total = sum(size for _path, size in rows)
+        return f"{len(rows)} folder(s) - {core.human_size(total)} shown."
+
+
+class MountsDialog(ToolDialog):
+    """Every real mounted filesystem, with unmount actions."""
+
+    TITLE = "Mounts"
+    COLUMNS = (
+        ("Mount Point", "text"),
+        ("Type", "text"),
+        ("Size", "size"),
+        ("Used", "size"),
+        ("Free", "size"),
+    )
+    PATH_COLUMN = 0
+    SHOW_DELETE = False
+
+    def build_actions(self):
+        unmount = make_button(label="Unmount...", icon="media-eject-symbolic")
+        unmount.connect("clicked", lambda _b: self._unmount())
+        return [unmount]
+
+    def scan(self, stop_event):
+        rows = []
+        for mount in core.read_mounts():
+            if mount.fstype in core.PSEUDO_FS_TYPES:
+                continue
+            if core.is_noise_mountpoint(mount.mountpoint):
+                continue
+            if core.is_network_fs(mount.fstype):
+                rows.append((mount.mountpoint, mount.fstype, -1, -1, -1))
+                continue
+            usage = core.disk_usage(mount.mountpoint)
+            if usage is None:
+                rows.append((mount.mountpoint, mount.fstype, -1, -1, -1))
+            else:
+                rows.append(
+                    (
+                        mount.mountpoint,
+                        mount.fstype,
+                        usage.total,
+                        usage.used,
+                        usage.free,
+                    )
+                )
+        rows.sort(key=lambda row: row[0])
+        return rows
+
+    def add_rows(self, rows):
+        for row in rows:
+            self._store.append(row)
+
+    def summary(self, rows) -> str:
+        return f"{len(rows)} mounted filesystem(s). Double-click one to open it."
+
+    def _unmount(self):
+        paths = self._selected_paths()
+        if not paths:
+            return
+        mountpoint = paths[0]
+        home = core.user_home()
+        if mountpoint == "/" or home == mountpoint or home.startswith(
+            mountpoint.rstrip("/") + "/"
+        ):
+            self._window._show_message(
+                Gtk.MessageType.ERROR,
+                "Cannot unmount",
+                f"{mountpoint} contains your home folder or is the system root.",
+            )
+            return
+        fstype = next(
+            (row[1] for row in core.read_mounts() if row.mountpoint == mountpoint), ""
+        )
+        fuse = fstype.startswith("fuse")
+        if fuse:
+            command = ["fusermount", "-u", "--", mountpoint]
+            if shutil.which("fusermount") is None:
+                command = ["fusermount3", "-u", "--", mountpoint]
+            if shutil.which("fusermount3") is None and shutil.which("fusermount") is None:
+                command = ["umount", "--", mountpoint]
+        else:
+            command = ["umount", "--", mountpoint]
+        dialog = Gtk.MessageDialog(
+            self,
+            0,
+            Gtk.MessageType.QUESTION,
+            Gtk.ButtonsType.NONE,
+            "Unmount this filesystem?",
+        )
+        dialog.format_secondary_text(
+            f"{mountpoint}\n\n" + " ".join(shlex.quote(part) for part in command)
+        )
+        dialog.add_button("Cancel", Gtk.ResponseType.CANCEL)
+        dialog.add_button("Unmount", Gtk.ResponseType.OK)
+        dialog.set_default_response(Gtk.ResponseType.CANCEL)
+        answer = dialog.run()
+        dialog.destroy()
+        if answer != Gtk.ResponseType.OK:
+            return
+        try:
+            if fuse:
+                result = subprocess.run(command, capture_output=True, text=True)
+            elif core.can_elevate():
+                result = subprocess.run(["pkexec"] + command)
+            else:
+                self._window._show_message(
+                    Gtk.MessageType.ERROR,
+                    "Administrator required",
+                    "pkexec is not available to unmount this filesystem.",
+                )
+                return
+        except OSError as exc:
+            self._window._show_message(Gtk.MessageType.ERROR, "Unmount failed", str(exc))
+            return
+        if result.returncode != 0:
+            detail = getattr(result, "stderr", "") or ""
+            self._window._show_message(
+                Gtk.MessageType.ERROR,
+                "Unmount failed",
+                (detail.strip() or f"Exit code {result.returncode}.")
+                + "\n\nA busy filesystem must be closed first.",
+            )
+            return
+        self._window._mounts = core.read_mounts()
+        self._window._rebuild_sidebar()
+        self.start_scan()
+
+
+class CompareDialog(ToolDialog):
+    """Compare the current folder with another one."""
+
+    TITLE = "Compare Folders"
+    COLUMNS = (("Status", "text"), ("Path", "text"))
+    AUTO_SCAN = False
+    SHOW_DELETE = False
+
+    def build_filters(self):
+        row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        row.pack_start(make_label("Compare with:"), False, False, 0)
+        self._right = Gtk.Entry()
+        self._right.set_hexpand(True)
+        self._right.set_placeholder_text("Choose a second folder...")
+        row.pack_start(self._right, True, True, 0)
+        browse = make_button(label="Browse...", icon="folder-open-symbolic")
+        browse.connect("clicked", lambda _b: self._browse_right())
+        row.pack_start(browse, False, False, 0)
+        row.pack_start(make_label("Mode:"), False, False, 0)
+        self._mode = Gtk.ComboBoxText()
+        for mode, label in (
+            ("size", "Size (fast)"),
+            ("date", "Size + date"),
+            ("content", "Content hash (deep)"),
+        ):
+            self._mode.append(mode, label)
+        self._mode.set_active_id("size")
+        row.pack_start(self._mode, False, False, 0)
+        return row
+
+    def _browse_right(self):
+        dialog = Gtk.FileChooserDialog(
+            "Compare with folder",
+            self,
+            Gtk.FileChooserAction.SELECT_FOLDER,
+            ("Cancel", Gtk.ResponseType.CANCEL, "Select", Gtk.ResponseType.OK),
+        )
+        try:
+            dialog.set_current_folder(self._root)
+        except OSError:
+            pass
+        response = dialog.run()
+        path = dialog.get_filename() if response == Gtk.ResponseType.OK else None
+        dialog.destroy()
+        if path:
+            self._right.set_text(path)
+
+    def can_scan(self) -> bool:
+        right = self._right.get_text().strip()
+        if not right or not os.path.isdir(right):
+            self._status.set_text("Choose an existing second folder first.")
+            return False
+        return True
+
+    def scanning_text(self) -> str:
+        return f"Comparing {self._root} with {self._right.get_text().strip()} ..."
+
+    def scan(self, stop_event):
+        return core.compare_trees(
+            self._root,
+            self._right.get_text().strip(),
+            mode=self._mode.get_active_id() or "size",
+            stop_event=stop_event,
+        )
+
+    def add_rows(self, result):
+        left = self._root.rstrip("/")
+        right = self._right.get_text().strip().rstrip("/")
+        for relative in result.only_left:
+            self._store.append(("Only here", os.path.join(left, relative)))
+        for relative in result.only_right:
+            self._store.append(("Only there", os.path.join(right, relative)))
+        for relative in result.different:
+            self._store.append(("Different", os.path.join(left, relative)))
+
+    def summary(self, result) -> str:
+        return (
+            f"{len(result.only_left)} only here, {len(result.only_right)} only there, "
+            f"{len(result.different)} different, {result.same} identical."
+        )
 
 
 class DuplicatesDialog(Gtk.Dialog):
@@ -3341,9 +4029,16 @@ class FolderClearWindow(Gtk.ApplicationWindow):
         menu.append(Gtk.SeparatorMenuItem())
 
         tools = submenu("Tools", "applications-utilities-symbolic")
+        item(tools, "Content Search...", self._open_content_search, "edit-find-symbolic")
         item(tools, "Duplicate Finder...", self._open_duplicates, "edit-copy-symbolic")
         item(tools, "Empty Folders...", self._open_empty_dirs, "folder-symbolic")
         item(tools, "Big Files...", self._open_large_files, "drive-harddisk-symbolic")
+        item(tools, "Biggest Folders...", self._open_large_dirs, "folder-download-symbolic")
+        item(tools, "Type Breakdown...", self._open_type_breakdown, "text-x-generic-symbolic")
+        item(tools, "Old Files...", self._open_old_files, "document-open-recent-symbolic")
+        item(tools, "Junk Finder...", self._open_junk, "edit-clear-all-symbolic")
+        item(tools, "Compare Folders...", self._open_compare, "object-compare-symbolic")
+        item(tools, "Mounts...", self._open_mounts, "drive-harddisk-symbolic")
         item(tools, "Trash Manager...", self._open_trash, "user-trash-symbolic")
         item(tools, "Bookmarks...", self._open_bookmarks, "user-bookmarks-symbolic")
         item(tools, "Docker Images & Caches...", self._open_docker, "package-x-generic-symbolic")
@@ -5353,6 +6048,7 @@ class FolderClearWindow(Gtk.ApplicationWindow):
         dialog = PermissionsDialog(self, info)
         response = dialog.run()
         values = dialog.get_values() if response == Gtk.ResponseType.OK else None
+        recursive = dialog.is_recursive() if response == Gtk.ResponseType.OK else False
         dialog.destroy()
         if not values:
             return
@@ -5379,18 +6075,21 @@ class FolderClearWindow(Gtk.ApplicationWindow):
             except KeyError:
                 self._show_message(Gtk.MessageType.ERROR, "Unknown group", group)
                 return
-        self._apply_permissions(path, mode, owner, group)
+        self._apply_permissions(path, mode, owner, group, recursive)
 
-    def _apply_permissions(self, path: str, mode, owner, group):
+    def _apply_permissions(self, path: str, mode, owner, group, recursive=False):
+        extra = ["-R"] if recursive else []
         try:
             if mode is not None:
+                command = ["chmod"] + extra + [f"{mode:o}", "--", path]
                 if core.owns_path(path) or os.geteuid() == 0:
                     try:
-                        os.chmod(path, mode)
-                    except OSError:
-                        if not self._privileged(["chmod", f"{mode:o}", "--", path]):
+                        if subprocess.run(command).returncode != 0 and not self._privileged(command):
                             return
-                elif not self._privileged(["chmod", f"{mode:o}", "--", path]):
+                    except OSError:
+                        if not self._privileged(command):
+                            return
+                elif not self._privileged(command):
                     return
             if owner or group:
                 if owner and group:
@@ -5399,7 +6098,7 @@ class FolderClearWindow(Gtk.ApplicationWindow):
                     spec = owner
                 else:
                     spec = f":{group}"
-                if not self._privileged(["chown", "--", spec, path]):
+                if not self._privileged(["chown"] + extra + ["--", spec, path]):
                     return
         finally:
             self._refresh()
@@ -5560,6 +6259,41 @@ class FolderClearWindow(Gtk.ApplicationWindow):
 
     def _open_large_files(self):
         dialog = LargeFilesDialog(self, self.current_path)
+        dialog.run()
+        dialog.destroy()
+
+    def _open_content_search(self):
+        dialog = ContentSearchDialog(self, self.current_path)
+        dialog.run()
+        dialog.destroy()
+
+    def _open_junk(self):
+        dialog = JunkFinderDialog(self, self.current_path)
+        dialog.run()
+        dialog.destroy()
+
+    def _open_old_files(self):
+        dialog = OldFilesDialog(self, self.current_path)
+        dialog.run()
+        dialog.destroy()
+
+    def _open_type_breakdown(self):
+        dialog = TypeBreakdownDialog(self, self.current_path)
+        dialog.run()
+        dialog.destroy()
+
+    def _open_large_dirs(self):
+        dialog = LargeDirsDialog(self, self.current_path)
+        dialog.run()
+        dialog.destroy()
+
+    def _open_mounts(self):
+        dialog = MountsDialog(self, self.current_path)
+        dialog.run()
+        dialog.destroy()
+
+    def _open_compare(self):
+        dialog = CompareDialog(self, self.current_path)
         dialog.run()
         dialog.destroy()
 
