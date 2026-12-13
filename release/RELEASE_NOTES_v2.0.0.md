@@ -53,4 +53,4 @@ paths, `gio` for Trash, `zenity` for the fallback.
   homeserver. The UI is instant; the network is not faster than light.
 - No fake data anywhere: every device, file and number is real.
 
-Full changelog: [CHANGELOG.md](../CHANGELOG.md)
+Full changelog: [CHANGELOG.md](https://github.com/Ahmedbakr78/folder-clear/blob/main/CHANGELOG.md)
