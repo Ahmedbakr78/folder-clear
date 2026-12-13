@@ -3,6 +3,24 @@
 All notable changes to Folder Clear are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/).
 
+## [2.2.4] - 2026-12-13
+
+### Fixed
+
+- The "This folder is empty" overlay could reappear on top of a non-empty
+  folder after the window was shown, because `show_all()` overrides an earlier
+  `hide()`. It is now excluded from `show_all()` and its state is refreshed on
+  show.
+- A collapsed sidebar is re-applied on show, so a saved "hidden" state cannot
+  come back as an empty strip.
+
+### Added
+
+- Clicking a stale FUSE mount ("Transport endpoint is not connected") now
+  explains the problem and offers to **copy** the
+  `sudo umount -l -- <path>` command or to **unmount it now** with
+  administrator rights (`pkexec`). The sidebar refreshes afterwards.
+
 ## [2.2.3] - 2026-12-13
 
 Full-app audit release.

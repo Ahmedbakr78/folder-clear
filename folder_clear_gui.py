@@ -10,7 +10,9 @@ Runs on plain PyGObject + GTK 3 (no pip dependencies).
 
 from __future__ import annotations
 
+import errno
 import os
+import shlex
 import shutil
 import stat
 import subprocess
@@ -3486,6 +3488,8 @@ class FolderClearWindow(Gtk.ApplicationWindow):
         box.pack_start(title, False, False, 0)
         box.pack_start(subtitle, False, False, 0)
         box.pack_start(refresh, False, False, 8)
+        # Visibility is managed by _update_stats(); never let show_all() show it.
+        box.set_no_show_all(True)
         return box
 
     def _build_body(self):
@@ -3855,8 +3859,10 @@ class FolderClearWindow(Gtk.ApplicationWindow):
     def on_shown(self):
         """Re-apply states that Gtk.Window.show_all() would override."""
         self._apply_inspector_visibility(self.show_inspector, save=False)
+        self._set_sidebar_revealed(self.sidebar_visible and not self._compact)
         self._apply_responsive()
         GLib.idle_add(self._layout_inspector)
+        self._update_stats()
         if self._inspector_path is None:
             self._inspector_target_row.hide()
 
@@ -4001,11 +4007,14 @@ class FolderClearWindow(Gtk.ApplicationWindow):
                 )
                 return
             except OSError as exc:
-                self._show_message(
-                    Gtk.MessageType.ERROR,
-                    "Cannot open",
-                    f"{path}\n\n{exc.strerror or exc}",
-                )
+                if exc.errno == errno.ENOTCONN:
+                    self._show_stale_mount_dialog(path)
+                else:
+                    self._show_message(
+                        Gtk.MessageType.ERROR,
+                        "Cannot open",
+                        f"{path}\n\n{exc.strerror or exc}",
+                    )
                 return
             if not stat.S_ISDIR(st.st_mode):
                 self._show_message(
@@ -5831,6 +5840,51 @@ class FolderClearWindow(Gtk.ApplicationWindow):
         dialog.format_secondary_text(text)
         dialog.run()
         dialog.destroy()
+
+    def _show_stale_mount_dialog(self, path: str):
+        """A dead FUSE mount: explain it and offer to unmount it."""
+        dialog = Gtk.MessageDialog(
+            self,
+            0,
+            Gtk.MessageType.ERROR,
+            Gtk.ButtonsType.NONE,
+            "Mount unavailable",
+        )
+        dialog.format_secondary_text(
+            f"{path}\n\n"
+            "Transport endpoint is not connected - this is usually a stale FUSE "
+            "mount. Unmount it and it disappears from the sidebar."
+        )
+        dialog.add_button("Close", Gtk.ResponseType.CLOSE)
+        dialog.add_button("Copy Command", Gtk.ResponseType.APPLY)
+        unmount_button = None
+        if core.can_elevate():
+            unmount_button = dialog.add_button(
+                "Unmount Now (admin)", Gtk.ResponseType.YES
+            )
+        response = dialog.run()
+        dialog.destroy()
+        command = f"sudo umount -l -- {shlex.quote(path)}"
+        if response == Gtk.ResponseType.APPLY:
+            clipboard = Gtk.Clipboard.get(Gdk.SELECTION_CLIPBOARD)
+            clipboard.set_text(command, -1)
+            clipboard.store()
+        elif unmount_button is not None and response == Gtk.ResponseType.YES:
+            try:
+                result = subprocess.run(["pkexec", "umount", "-l", "--", path])
+            except OSError as exc:
+                self._show_message(Gtk.MessageType.ERROR, "Unmount failed", str(exc))
+                return
+            if result.returncode == 0:
+                self._mounts = core.read_mounts()
+                self._rebuild_sidebar()
+                self.navigate(os.path.dirname(path) or "/")
+            else:
+                self._show_message(
+                    Gtk.MessageType.ERROR,
+                    "Unmount failed",
+                    f"{command}\n\nreturned exit code {result.returncode}.",
+                )
 
     def _show_about(self):
         about = Gtk.AboutDialog()
