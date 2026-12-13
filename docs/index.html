@@ -1,0 +1,667 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Folder Clear - full-system folder scanner for Linux</title>
+<meta name="description" content="Folder Clear is a GTK 3 app to scan, inspect and control every folder on Linux: parallel size scanning, trash or delete, duplicates, archives, checksums, previews, live reload, light and dark themes and optional Matrix device sync.">
+<meta name="theme-color" content="#0f1115">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%232f6fed'/%3E%3Cpath d='M7 12a2 2 0 0 1 2-2h5l2 2.5h7a2 2 0 0 1 2 2V22a2 2 0 0 1-2 2H9a2 2 0 0 1-2-2z' fill='%23fff'/%3E%3C/svg%3E">
+<style>
+  :root {
+    color-scheme: dark;
+    --bg: #0f1115;
+    --bg-soft: #14171d;
+    --panel: #171a21;
+    --panel-2: #1c2029;
+    --border: rgba(255, 255, 255, 0.09);
+    --border-strong: rgba(255, 255, 255, 0.16);
+    --text: #eef0f4;
+    --muted: #9aa1ad;
+    --faint: #6d7480;
+    --accent: #5b9bff;
+    --accent-2: #63e0c7;
+    --accent-soft: rgba(91, 155, 255, 0.14);
+    --danger: #ff7b72;
+    --good: #5ad19a;
+    --shadow: 0 24px 60px rgba(0, 0, 0, 0.45);
+    --radius: 18px;
+  }
+  [data-theme="light"] {
+    color-scheme: light;
+    --bg: #f7f6f3;
+    --bg-soft: #fffefb;
+    --panel: #ffffff;
+    --panel-2: #f2f0ec;
+    --border: rgba(20, 24, 32, 0.10);
+    --border-strong: rgba(20, 24, 32, 0.2);
+    --text: #171a20;
+    --muted: #5d6470;
+    --faint: #8b919b;
+    --accent: #2563eb;
+    --accent-2: #0f9d86;
+    --accent-soft: rgba(37, 99, 235, 0.10);
+    --danger: #c0392b;
+    --good: #12805c;
+    --shadow: 0 24px 60px rgba(31, 41, 55, 0.16);
+  }
+  * { box-sizing: border-box; }
+  html { scroll-behavior: smooth; }
+  @media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--text);
+    font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, Ubuntu, Cantarell, "Noto Sans", sans-serif;
+    line-height: 1.6;
+    -webkit-font-smoothing: antialiased;
+  }
+  a { color: var(--accent); text-decoration: none; }
+  a:hover { text-decoration: underline; }
+  code, pre, .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace; }
+  .icon { width: 22px; height: 22px; flex: none; }
+  .wrap { width: min(1140px, calc(100% - 40px)); margin: 0 auto; }
+  .skip { position: absolute; left: -9999px; }
+  .skip:focus { left: 12px; top: 12px; background: var(--panel); padding: 8px 12px; border-radius: 8px; z-index: 20; }
+
+  /* nav */
+  .nav {
+    position: sticky; top: 0; z-index: 10;
+    backdrop-filter: blur(14px);
+    background: color-mix(in srgb, var(--bg) 82%, transparent);
+    border-bottom: 1px solid var(--border);
+  }
+  .nav-inner { display: flex; align-items: center; gap: 18px; height: 62px; }
+  .brand { display: flex; align-items: center; gap: 10px; font-weight: 750; letter-spacing: -0.01em; color: var(--text); font-size: 17px; }
+  .brand:hover { text-decoration: none; }
+  .brand-mark { width: 30px; height: 30px; border-radius: 9px; background: linear-gradient(135deg, var(--accent), var(--accent-2)); display: grid; place-items: center; color: #fff; }
+  .brand-mark .icon { width: 18px; height: 18px; }
+  .nav-links { display: flex; gap: 4px; margin-left: auto; align-items: center; }
+  .nav-links a { color: var(--muted); padding: 7px 11px; border-radius: 9px; font-size: 14px; }
+  .nav-links a:hover { background: var(--panel-2); color: var(--text); text-decoration: none; }
+  .theme-btn {
+    display: inline-flex; align-items: center; justify-content: center;
+    width: 38px; height: 38px; border-radius: 10px;
+    background: var(--panel-2); color: var(--text);
+    border: 1px solid var(--border); cursor: pointer;
+  }
+  .theme-btn:hover { border-color: var(--border-strong); }
+  @media (max-width: 760px) { .nav-links a.hide-sm { display: none; } }
+
+  /* hero */
+  .hero { padding: 92px 0 64px; position: relative; overflow: hidden; }
+  .hero::before {
+    content: ""; position: absolute; inset: -30% -10% auto auto; width: 640px; height: 640px;
+    background: radial-gradient(circle, var(--accent-soft), transparent 62%);
+    pointer-events: none;
+  }
+  .hero-grid { display: grid; grid-template-columns: 1.1fr 0.9fr; gap: 48px; align-items: center; position: relative; }
+  .eyebrow { display: inline-flex; align-items: center; gap: 8px; font-size: 12px; letter-spacing: 0.14em; text-transform: uppercase; color: var(--accent-2); font-weight: 700; }
+  .eyebrow::before { content: ""; width: 22px; height: 1px; background: currentColor; }
+  h1 { font-size: clamp(38px, 6vw, 68px); line-height: 1.03; letter-spacing: -0.035em; margin: 18px 0 20px; font-weight: 800; }
+  h1 .grad { background: linear-gradient(100deg, var(--accent), var(--accent-2)); -webkit-background-clip: text; background-clip: text; color: transparent; }
+  .lede { font-size: clamp(16px, 2.1vw, 19px); color: var(--muted); max-width: 560px; margin: 0 0 26px; }
+  .cta { display: flex; flex-wrap: wrap; gap: 12px; }
+  .btn { display: inline-flex; align-items: center; gap: 9px; padding: 12px 18px; border-radius: 12px; font-weight: 650; font-size: 15px; border: 1px solid transparent; cursor: pointer; }
+  .btn:hover { text-decoration: none; transform: translateY(-1px); }
+  .btn-primary { background: linear-gradient(135deg, var(--accent), #3d7bfd); color: #fff; box-shadow: 0 10px 24px rgba(61, 123, 253, 0.28); }
+  .btn-ghost { background: var(--panel); color: var(--text); border-color: var(--border-strong); }
+  .chips { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 24px; }
+  .chip { font-size: 12px; color: var(--muted); border: 1px solid var(--border); background: var(--panel); padding: 5px 10px; border-radius: 999px; }
+  .chip strong { color: var(--text); font-weight: 600; }
+
+  .terminal {
+    background: var(--panel); border: 1px solid var(--border); border-radius: var(--radius);
+    box-shadow: var(--shadow); overflow: hidden;
+  }
+  .terminal-bar { display: flex; align-items: center; gap: 7px; padding: 11px 14px; border-bottom: 1px solid var(--border); }
+  .dot { width: 11px; height: 11px; border-radius: 50%; background: var(--border-strong); }
+  .dot.r { background: #ff5f57; } .dot.y { background: #febc2e; } .dot.g { background: #28c840; }
+  .terminal-title { margin-left: 8px; font-size: 12px; color: var(--faint); }
+  .terminal pre { margin: 0; padding: 18px; font-size: 13.5px; line-height: 1.8; overflow-x: auto; }
+  .prompt { color: var(--accent-2); } .cmd { color: var(--text); } .comment { color: var(--faint); }
+  .hero-aside { display: flex; flex-direction: column; gap: 16px; }
+  .mini-card { background: var(--panel); border: 1px solid var(--border); border-radius: 14px; padding: 16px 18px; display: flex; gap: 14px; align-items: flex-start; }
+  .mini-card .icon { color: var(--accent); margin-top: 2px; }
+  .mini-card h3 { margin: 0 0 3px; font-size: 14.5px; }
+  .mini-card p { margin: 0; color: var(--muted); font-size: 13.5px; }
+  @media (max-width: 900px) {
+    .hero { padding: 56px 0 40px; }
+    .hero-grid { grid-template-columns: 1fr; gap: 34px; }
+  }
+
+  /* sections */
+  section { padding: 72px 0; }
+  section:nth-of-type(even) { background: var(--bg-soft); }
+  .section-head { max-width: 720px; margin-bottom: 36px; }
+  .kicker { font-size: 12px; letter-spacing: 0.14em; text-transform: uppercase; color: var(--accent-2); font-weight: 700; }
+  h2 { font-size: clamp(27px, 3.6vw, 40px); letter-spacing: -0.025em; line-height: 1.12; margin: 10px 0 12px; }
+  .section-head p { color: var(--muted); font-size: 16.5px; margin: 0; }
+
+  .grid { display: grid; gap: 16px; }
+  .grid-3 { grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); }
+  .grid-2 { grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); }
+  .card {
+    background: var(--panel); border: 1px solid var(--border); border-radius: 16px; padding: 22px;
+    transition: border-color 120ms ease, background 120ms ease;
+  }
+  .card:hover { border-color: var(--border-strong); }
+  .card .icon { color: var(--accent); margin-bottom: 12px; }
+  .card h3 { margin: 0 0 6px; font-size: 16.5px; letter-spacing: -0.01em; }
+  .card p { margin: 0; color: var(--muted); font-size: 14.5px; }
+  .card ul { margin: 10px 0 0; padding-left: 18px; color: var(--muted); font-size: 14px; }
+  .card li { margin: 3px 0; }
+  .card li::marker { color: var(--accent); }
+
+  .split { display: grid; grid-template-columns: 1fr 1fr; gap: 34px; align-items: start; }
+  @media (max-width: 860px) { .split { grid-template-columns: 1fr; } }
+
+  .list { display: flex; flex-direction: column; gap: 10px; }
+  .list-item { display: flex; gap: 12px; align-items: flex-start; padding: 12px 14px; background: var(--panel); border: 1px solid var(--border); border-radius: 12px; }
+  .list-item .icon { width: 19px; height: 19px; color: var(--good); margin-top: 2px; }
+  .list-item strong { display: block; font-size: 14.5px; }
+  .list-item span { color: var(--muted); font-size: 13.5px; }
+
+  .tool-table { width: 100%; border-collapse: collapse; background: var(--panel); border: 1px solid var(--border); border-radius: 14px; overflow: hidden; font-size: 14.5px; }
+  .tool-table th, .tool-table td { text-align: left; padding: 11px 15px; border-bottom: 1px solid var(--border); vertical-align: top; }
+  .tool-table th { font-size: 11.5px; text-transform: uppercase; letter-spacing: 0.1em; color: var(--faint); background: var(--panel-2); }
+  .tool-table tr:last-child td { border-bottom: none; }
+  .tool-table td:first-child { font-weight: 650; white-space: nowrap; }
+  .tool-table td:last-child { color: var(--muted); }
+
+  .steps { counter-reset: step; display: flex; flex-direction: column; gap: 0; }
+  .step { position: relative; padding: 0 0 26px 46px; border-left: 1px solid var(--border-strong); margin-left: 14px; }
+  .step:last-child { border-left-color: transparent; padding-bottom: 0; }
+  .step::before {
+    counter-increment: step; content: counter(step);
+    position: absolute; left: -15px; top: -2px; width: 29px; height: 29px; border-radius: 50%;
+    display: grid; place-items: center; font-size: 12.5px; font-weight: 700;
+    background: var(--accent-soft); color: var(--accent); border: 1px solid var(--border-strong);
+  }
+  .step h3 { margin: 0 0 4px; font-size: 15.5px; }
+  .step p { margin: 0; color: var(--muted); font-size: 14.5px; }
+
+  .sync-diagram { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin: 18px 0 6px; }
+  .sync-node { background: var(--panel); border: 1px solid var(--border-strong); border-radius: 12px; padding: 10px 14px; font-size: 13.5px; font-weight: 600; }
+  .sync-node small { display: block; color: var(--muted); font-weight: 400; font-size: 11.5px; }
+  .sync-arrow { color: var(--accent); font-weight: 700; }
+
+  .install-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 16px; }
+  .install-card { background: var(--panel); border: 1px solid var(--border); border-radius: 16px; overflow: hidden; display: flex; flex-direction: column; }
+  .install-head { padding: 16px 20px 0; display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+  .install-head h3 { margin: 0; font-size: 16px; }
+  .install-tag { font-size: 11px; color: var(--accent); background: var(--accent-soft); border-radius: 999px; padding: 3px 9px; font-weight: 650; }
+  .install-card pre { margin: 12px 20px 20px; padding: 14px 16px; background: var(--bg); border: 1px solid var(--border); border-radius: 10px; font-size: 13px; line-height: 1.7; overflow-x: auto; color: var(--text); }
+  .install-card p { margin: 0 20px; color: var(--muted); font-size: 13.5px; }
+  .install-card pre + p { margin-bottom: 18px; }
+
+  .shortcuts { width: 100%; border-collapse: collapse; font-size: 14.5px; }
+  .shortcuts td { padding: 9px 12px; border-bottom: 1px solid var(--border); }
+  .shortcuts tr:last-child td { border-bottom: none; }
+  kbd { font-family: inherit; font-size: 12.5px; background: var(--panel-2); border: 1px solid var(--border-strong); border-bottom-width: 2px; border-radius: 6px; padding: 2px 7px; white-space: nowrap; }
+
+  .arch { background: var(--panel); border: 1px solid var(--border); border-radius: 18px; padding: 26px; }
+  .arch-row { display: flex; gap: 12px; flex-wrap: wrap; justify-content: center; }
+  .arch-box { background: var(--panel-2); border: 1px solid var(--border-strong); border-radius: 12px; padding: 12px 16px; min-width: 150px; text-align: center; font-size: 13.5px; }
+  .arch-box strong { display: block; font-size: 14px; }
+  .arch-box span { color: var(--muted); font-size: 12px; }
+  .arch-box.accent { border-color: var(--accent); background: var(--accent-soft); }
+  .arch-arrows { text-align: center; color: var(--faint); padding: 10px 0; font-size: 18px; line-height: 1; }
+
+  .docs-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 12px; }
+  .doc-link { display: flex; align-items: center; gap: 10px; padding: 14px 16px; background: var(--panel); border: 1px solid var(--border); border-radius: 12px; color: var(--text); font-size: 14.5px; }
+  .doc-link:hover { border-color: var(--accent); text-decoration: none; }
+  .doc-link .icon { color: var(--accent); width: 19px; height: 19px; }
+  .doc-link small { display: block; color: var(--muted); font-size: 12px; }
+
+  .note {
+    margin-top: 26px; padding: 16px 18px; border-radius: 12px;
+    background: var(--accent-soft); border: 1px solid color-mix(in srgb, var(--accent) 35%, transparent);
+    color: var(--text); font-size: 14px;
+  }
+  .note strong { color: var(--accent); }
+
+  footer { border-top: 1px solid var(--border); padding: 34px 0 48px; color: var(--muted); font-size: 13.5px; }
+  .footer-inner { display: flex; flex-wrap: wrap; gap: 18px; align-items: center; justify-content: space-between; }
+  .footer-links { display: flex; flex-wrap: wrap; gap: 16px; }
+  .footer-links a { color: var(--muted); }
+  .footer-links a:hover { color: var(--text); }
+</style>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <defs>
+    <symbol id="i-folder" viewBox="0 0 24 24"><path d="M3 7.5A2.5 2.5 0 0 1 5.5 5h4l2 2.5h7A2.5 2.5 0 0 1 21 10v7.5a2.5 2.5 0 0 1-2.5 2.5h-13A2.5 2.5 0 0 1 3 17.5z"/></symbol>
+    <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4.5 4.5"/></symbol>
+    <symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 3 5 6v5c0 4.4 2.9 8.4 7 9.7 4.1-1.3 7-5.3 7-9.7V6z"/><path d="m9 12 2 2 4-4"/></symbol>
+    <symbol id="i-sync" viewBox="0 0 24 24"><path d="M20 7h-6a4 4 0 0 0-4 4v1"/><path d="m17 4 3 3-3 3"/><path d="M4 17h6a4 4 0 0 0 4-4v-1"/><path d="m7 20-3-3 3-3"/></symbol>
+    <symbol id="i-terminal" viewBox="0 0 24 24"><rect x="3" y="4.5" width="18" height="15" rx="2.5"/><path d="m7 9 3 3-3 3"/><path d="M12.5 15H17"/></symbol>
+    <symbol id="i-palette" viewBox="0 0 24 24"><path d="M12 3a9 9 0 1 0 0 18c1.7 0 2.4-1 2.4-2 0-1.9-2.4-1.7-2.4-3.4 0-1.1.9-1.6 2-1.6H16a5 5 0 0 0 5-5c0-3.3-4-6-9-6Z"/><circle cx="7.8" cy="10" r="1"/><circle cx="10.5" cy="6.8" r="1"/><circle cx="14.6" cy="7.4" r="1"/></symbol>
+    <symbol id="i-archive" viewBox="0 0 24 24"><rect x="3.5" y="4" width="17" height="5" rx="1.5"/><path d="M5 9v9.5A1.5 1.5 0 0 0 6.5 20h11a1.5 1.5 0 0 0 1.5-1.5V9"/><path d="M10 13h4"/></symbol>
+    <symbol id="i-hash" viewBox="0 0 24 24"><path d="M5 9h14M5 15h14M10 4 8 20M16 4l-2 16"/></symbol>
+    <symbol id="i-trash" viewBox="0 0 24 24"><path d="M4 7h16"/><path d="M9 7V5a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/><path d="M6 7l1 12a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-12"/><path d="M10 11v6M14 11v6"/></symbol>
+    <symbol id="i-mobile" viewBox="0 0 24 24"><rect x="7" y="2.5" width="10" height="19" rx="2.5"/><path d="M11 18.5h2"/></symbol>
+    <symbol id="i-check" viewBox="0 0 24 24"><path d="m4.5 12.5 5 5 10-11"/></symbol>
+    <symbol id="i-copy" viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="13" rx="2"/><path d="M16 8V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h3"/></symbol>
+    <symbol id="i-eye" viewBox="0 0 24 24"><path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12Z"/><circle cx="12" cy="12" r="3"/></symbol>
+    <symbol id="i-edit" viewBox="0 0 24 24"><path d="M4 20h4l11-11a2.8 2.8 0 0 0-4-4L4 16z"/><path d="m13.5 6.5 4 4"/></symbol>
+    <symbol id="i-watch" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/></symbol>
+    <symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M2 12h2M20 12h2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M19.1 4.9l-1.4 1.4M6.3 17.7l-1.4 1.4"/></symbol>
+    <symbol id="i-moon" viewBox="0 0 24 24"><path d="M20 14.5A8.5 8.5 0 0 1 9.5 4a8.5 8.5 0 1 0 10.5 10.5Z"/></symbol>
+    <symbol id="i-download" viewBox="0 0 24 24"><path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M4 20h16"/></symbol>
+    <symbol id="i-book" viewBox="0 0 24 24"><path d="M4 5.5A2.5 2.5 0 0 1 6.5 3H20v15.5H6.5A2.5 2.5 0 0 0 4 21z"/><path d="M4 18.5A2.5 2.5 0 0 1 6.5 16H20"/></symbol>
+  </defs>
+</svg>
+
+<header class="nav">
+  <div class="wrap nav-inner">
+    <a class="brand" href="#top">
+      <span class="brand-mark"><svg class="icon" fill="none" stroke="currentColor" stroke-width="1.8"><use href="#i-folder"/></svg></span>
+      Folder Clear
+    </a>
+    <nav class="nav-links" aria-label="Main">
+      <a href="#features" class="hide-sm">Features</a>
+      <a href="#tools" class="hide-sm">Tools</a>
+      <a href="#sync" class="hide-sm">Sync</a>
+      <a href="#install" class="hide-sm">Install</a>
+      <a href="#docs">Docs</a>
+      <button class="theme-btn" id="theme-toggle" type="button" aria-label="Toggle light and dark theme" title="Toggle theme">
+        <svg class="icon" id="theme-icon" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><use href="#i-sun"/></svg>
+      </button>
+    </nav>
+  </div>
+</header>
+
+<main id="main">
+  <section class="hero" id="top">
+    <div class="wrap hero-grid">
+      <div>
+        <span class="eyebrow">Linux &middot; GTK 3 &middot; open source</span>
+        <h1>The whole filesystem,<br><span class="grad">under your control.</span></h1>
+        <p class="lede">Folder Clear is a desktop app to scan, inspect and manage every folder on Linux. Real sizes, real permissions, real Trash - with parallel scanning, power tools and a safety net that asks before anything is destroyed.</p>
+        <div class="cta">
+          <a class="btn btn-primary" href="https://github.com/Ahmedbakr78/folder-clear">
+            <svg class="icon" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><use href="#i-download"/></svg>
+            Get it on GitHub
+          </a>
+          <a class="btn btn-ghost" href="#features">
+            <svg class="icon" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><use href="#i-search"/></svg>
+            Explore features
+          </a>
+        </div>
+        <div class="chips" aria-label="Facts">
+          <span class="chip"><strong>GTK 3</strong> + Zenity fallback</span>
+          <span class="chip"><strong>0</strong> pip dependencies</span>
+          <span class="chip"><strong>4</strong> scan workers</span>
+          <span class="chip"><strong>MIT</strong> license</span>
+        </div>
+      </div>
+      <div class="hero-aside">
+        <div class="terminal">
+          <div class="terminal-bar">
+            <span class="dot r"></span><span class="dot y"></span><span class="dot g"></span>
+            <span class="terminal-title">folder-clear</span>
+          </div>
+          <pre><span class="prompt">$</span> <span class="cmd">cd Linux_Folder_clear</span>
+<span class="prompt">$</span> <span class="cmd">./folder-clear.sh</span>
+<span class="comment"># or install for your user:</span>
+<span class="prompt">$</span> <span class="cmd">./install.sh</span>
+<span class="prompt">$</span> <span class="cmd">folder-clear --dark /</span>
+<span class="comment"># preview everything first:</span>
+<span class="prompt">$</span> <span class="cmd">folder-clear --dry-run</span></pre>
+        </div>
+        <div class="mini-card">
+          <svg class="icon" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><use href="#i-shield"/></svg>
+          <div><h3>Nothing happens by accident</h3><p>Per-item confirmation, typed DELETE outside your home, Trash by default, dry-run and an audit log.</p></div>
+        </div>
+        <div class="mini-card">
+          <svg class="icon" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><use href="#i-watch"/></svg>
+          <div><h3>Live, silent reloads</h3><p>inotify watches the open folder and refreshes without losing your expanded branches or selections.</p></div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section id="features">
+    <div class="wrap">
+      <div class="section-head">
+        <span class="kicker">Everything in one window</span>
+        <h2>A file manager, a disk analyzer and a toolbox.</h2>
+        <p>Every feature below is implemented in the app - no mock-ups. The interface adapts from a 1280 px desktop down to a 380 px phone-width window.</p>
+      </div>
+      <div class="grid grid-3">
+        <div class="card">
+          <svg class="icon" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><use href="#i-folder"/></svg>
+          <h3>Whole-system browsing</h3>
+          <p>Start at /, a drive or your home. Folders load lazily, with real drives, places, history and bookmarks in the sidebar.</p>
+        </div>
+        <div class="card">
+          <svg class="icon" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><use href="#i-search"/></svg>
+          <h3>Parallel size scanning</h3>
+          <p>Four workers compute 64-bit sizes in the background. Each folder's size streams in as soon as it is ready - and a stop button is always there.</p>
+        </div>
+        <div class="card">
+          <svg class="icon" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><use href="#i-trash"/></svg>
+          <h3>Trash or delete</h3>
+          <p>Recoverable Trash by default, permanent deletion when you choose it, with per-item confirmation and pkexec only for system paths.</p>
+        </div>
+        <div class="card">
+          <svg class="icon" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><use href="#i-copy"/></svg>
+          <h3>Duplicate finder</h3>
+          <p>Groups by size, hashes only candidates, ignores hard links and shows exactly how much space you can reclaim.</p>
+        </div>
+        <div class="card">
+          <svg class="icon" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><use href="#i-archive"/></svg>
+          <h3>Archives, both ways</h3>
+          <p>Compress to tar.gz, tar.xz or zip and extract safely - path traversal, absolute names and device nodes are rejected.</p>
+        </div>
+        <div class="card">
+          <svg class="icon" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><use href="#i-hash"/></svg>
+          <h3>Checksums</h3>
+          <p>SHA-256 and MD5 for any selection, streamed in the background with a stop button and copyable results.</p>
+        </div>
+        <div class="card">
+          <svg class="icon" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><use href="#i-eye"/></svg>
+          <h3>Preview &amp; edit</h3>
+          <p>View images, read text, and edit only when it is safe: writable, valid UTF-8, not truncated, not a symlink.</p>
+        </div>
+        <div class="card">
+          <svg class="icon" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><use href="#i-edit"/></svg>
+          <h3>Bulk rename</h3>
+          <p>Patterns with {name}, {ext} and {n}, a live preview, automatic padding and conflict detection before anything moves.</p>
+        </div>
+        <div class="card">
+          <svg class="icon" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><use href="#i-watch"/></svg>
+          <h3>Live folder watching</h3>
+          <p>inotify reloads the current folder silently after changes, preserving expansion, selection and checkboxes.</p>
+        </div>
+        <div class="card">
+          <svg class="icon" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><use href="#i-palette"/></svg>
+          <h3>Light &amp; dark, rounded</h3>
+          <p>Two polished themes with instant switching, rounded window frame, 4 px overlay scrollbars and icons everywhere.</p>
+        </div>
+        <div class="card">
+          <svg class="icon" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><use href="#i-mobile"/></svg>
+          <h3>Small-screen ready</h3>
+          <p>The sidebar collapses, the inspector hides and buttons become icons below 600 px - down to a 380 x 420 window.</p>
+        </div>
+        <div class="card">
+          <svg class="icon" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><use href="#i-sync"/></svg>
+          <h3>Matrix device sync</h3>
+          <p>Optional, real Matrix transport: share files and activity with your other devices through your own homeserver. No simulated peers.</p>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section id="tools">
+    <div class="wrap">
+      <div class="section-head">
+        <span class="kicker">Power tools</span>
+        <h2>Small utilities that save whole afternoons.</h2>
+        <p>Each tool scans in the background, shows real results and hands destructive work to the same confirmation flow as the main window.</p>
+      </div>
+      <table class="tool-table">
+        <thead><tr><th>Tool</th><th>What it does</th></tr></thead>
+        <tbody>
+          <tr><td>Duplicate finder</td><td>Same-content files grouped by size + SHA-256; hard links counted once; reclaimable space shown.</td></tr>
+          <tr><td>Empty-folder finder</td><td>Finds empty trees (including parents that become empty) and removes them deepest-first with rmdir.</td></tr>
+          <tr><td>Big-file finder</td><td>Adjustable minimum size, largest files first; reveal in the tree or send to Trash.</td></tr>
+          <tr><td>Trash manager</td><td>Lists the freedesktop Trash; restores items (renaming conflicts) or empties it.</td></tr>
+          <tr><td>Checksum viewer</td><td>SHA-256 + MD5, streamed, with a stop button and copy-all.</td></tr>
+          <tr><td>Preview / editor</td><td>Image viewer and UTF-8-safe text editor with truncation protection.</td></tr>
+          <tr><td>Bulk rename</td><td>Token patterns, live preview, duplicate detection.</td></tr>
+          <tr><td>System information</td><td>Account, groups, shell, host, distro, kernel, architecture, uptime and every mount's usage.</td></tr>
+          <tr><td>Bookmark manager</td><td>Add the current folder, remove old entries.</td></tr>
+          <tr><td>Report export</td><td>JSON, CSV or Markdown for every loaded row.</td></tr>
+          <tr><td>Device sync</td><td>Upload/download files and activity via the Matrix client-server API.</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <section id="safety">
+    <div class="wrap split">
+      <div>
+        <div class="section-head">
+          <span class="kicker">Safety model</span>
+          <h2>Powerful, not reckless.</h2>
+          <p>The app can modify your whole machine, so every destructive path goes through the same layered gate.</p>
+        </div>
+        <div class="steps">
+          <div class="step"><h3>Protected roots</h3><p>/ , /usr, /etc, /home, /boot, your home itself and ~/.ssh, ~/.config, Documents... can never be deleted as a whole.</p></div>
+          <div class="step"><h3>Per-item confirmation</h3><p>Every target is listed with its own checkbox and size. Cancel is the default button.</p></div>
+          <div class="step"><h3>Typed DELETE outside home</h3><p>The Delete button stays disabled until you type DELETE when system paths are involved.</p></div>
+          <div class="step"><h3>Trash first</h3><p>Recoverable via gio whenever possible.</p></div>
+          <div class="step"><h3>Least privilege</h3><p>User files as your user; only system paths go through one pkexec prompt. The app never runs as root.</p></div>
+          <div class="step"><h3>Dry run + audit log</h3><p>Preview exact commands, then find every real action in ~/.config/folder-clear/actions.log.</p></div>
+        </div>
+      </div>
+      <div>
+        <div class="arch" style="margin-top: 12px">
+          <div class="arch-row"><div class="arch-box accent"><strong>You</strong><span>select + confirm</span></div></div>
+          <div class="arch-arrows">&#8595;</div>
+          <div class="arch-row"><div class="arch-box"><strong>Guards</strong><span>protected roots, symlinks</span></div><div class="arch-box"><strong>Confirm</strong><span>per item + typed DELETE</span></div></div>
+          <div class="arch-arrows">&#8595;</div>
+          <div class="arch-row"><div class="arch-box"><strong>User worker</strong><span>trash / delete / move</span></div><div class="arch-box"><strong>pkexec</strong><span>system paths only</span></div></div>
+          <div class="arch-arrows">&#8595;</div>
+          <div class="arch-row"><div class="arch-box"><strong>Audit log</strong><span>actions.log</span></div></div>
+        </div>
+        <div class="note"><strong>Honest scope:</strong> this is a guard against catastrophic mistakes, not a sandbox. With your confirmation and password, system files can be changed - that is what "full control" means.</div>
+      </div>
+    </div>
+  </section>
+
+  <section id="sync">
+    <div class="wrap">
+      <div class="section-head">
+        <span class="kicker">Between devices</span>
+        <h2>Real-time sharing over Matrix.</h2>
+        <p>Folder Clear speaks the Matrix client-server API directly. Share a file or an activity note and the other connected devices receive it as the homeserver delivers it.</p>
+      </div>
+      <div class="sync-diagram" aria-hidden="true">
+        <div class="sync-node">Device A<small>Folder Clear</small></div>
+        <span class="sync-arrow">&#8594;</span>
+        <div class="sync-node">Your homeserver<small>upload + event</small></div>
+        <span class="sync-arrow">&#8594;</span>
+        <div class="sync-node">Device B<small>long-poll /sync</small></div>
+        <span class="sync-arrow">&#8594;</span>
+        <div class="sync-node">SHA-256 verified<small>saved to Downloads</small></div>
+      </div>
+      <div class="grid grid-2" style="margin-top: 26px">
+        <div class="card">
+          <h3>What is real</h3>
+          <ul>
+            <li>Actual Matrix sync, media upload and download - no simulated peers or fake device lists.</li>
+            <li>Token stored in <code>~/.config/folder-clear/matrix.json</code> with mode 600.</li>
+            <li>Downloads verified with SHA-256 before saving; your own uploads are skipped by device ID.</li>
+            <li>Room ID or alias, any homeserver, v1/v3 media endpoint fallbacks.</li>
+          </ul>
+        </div>
+        <div class="card">
+          <h3>What it is not</h3>
+          <ul>
+            <li>Not end-to-end encrypted: use an unencrypted private room.</li>
+            <li>Not faster than your network: the UI is instant, delivery depends on the homeserver.</li>
+            <li>Not a two-way folder mirror: files are shared explicitly; conflicts are never overwritten.</li>
+            <li>Not a mobile app - Matrix sync works from any device running Folder Clear.</li>
+          </ul>
+        </div>
+      </div>
+      <div class="note"><strong>Setup:</strong> create an unencrypted private room, join it from your devices, copy an access token (Element: Settings &#8594; Help &amp; About &#8594; Access token), then open <em>Menu &#8594; Tools &#8594; Device Sync</em>.</div>
+    </div>
+  </section>
+
+  <section id="mobile">
+    <div class="wrap split">
+      <div>
+        <div class="section-head">
+          <span class="kicker">Small screens</span>
+          <h2>Responsive down to a phone-width window.</h2>
+          <p>GTK 3 is a Linux toolkit, so Folder Clear runs on Linux desktops, tablets and Linux phones - not on Android or iOS.</p>
+        </div>
+        <div class="list">
+          <div class="list-item"><svg class="icon" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><use href="#i-check"/></svg><div><strong>Under 820 px</strong><span>The sidebar auto-collapses and secondary toolbar buttons hide.</span></div></div>
+          <div class="list-item"><svg class="icon" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><use href="#i-check"/></svg><div><strong>Under 600 px</strong><span>Inspector hides, header extras disappear, buttons become icon-only, fields shrink.</span></div></div>
+          <div class="list-item"><svg class="icon" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><use href="#i-check"/></svg><div><strong>380 x 420 minimum</strong><span>Touch-friendly rows and every action remains in the menu.</span></div></div>
+        </div>
+      </div>
+      <div>
+        <div class="card" style="margin-top: 12px">
+          <h3>About a true mobile app</h3>
+          <p>Android and iOS need a separate application - a GTK desktop program cannot simply be compiled for them. A realistic path would be a phone-sized web or Flutter front-end for browsing and sync, with file operations staying on the Linux machine (remote filesystem control from a phone is a security product of its own).</p>
+          <p style="margin-top: 10px">That project is not included and is not pretended to exist here. See <a href="https://github.com/Ahmedbakr78/folder-clear/blob/main/docs/MOBILE.md">docs/MOBILE.md</a>.</p>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section id="install">
+    <div class="wrap">
+      <div class="section-head">
+        <span class="kicker">Install</span>
+        <h2>Three ways in, zero pip packages.</h2>
+        <p>Requires Python 3.9+ and, for the window, <code>python3-gi</code> + <code>gir1.2-gtk-3.0</code> (preinstalled on Ubuntu desktops).</p>
+      </div>
+      <div class="install-grid">
+        <div class="install-card">
+          <div class="install-head"><h3>Run from source</h3><span class="install-tag">fastest</span></div>
+          <pre>cd Linux_Folder_clear
+./folder-clear.sh</pre>
+          <p>Needs a display; try <code>--zenity</code> on minimal systems.</p>
+        </div>
+        <div class="install-card">
+          <div class="install-head"><h3>Per-user install</h3><span class="install-tag">no sudo</span></div>
+          <pre>./install.sh
+folder-clear</pre>
+          <p>Launcher, icon and desktop entry go to <code>~/.local</code>. Uninstall with <code>./install.sh --uninstall</code>.</p>
+        </div>
+        <div class="install-card">
+          <div class="install-head"><h3>Native .deb</h3><span class="install-tag">system-wide</span></div>
+          <pre>./packaging/build-deb.sh
+sudo apt install ./dist/folder-clear_2.0.0_all.deb</pre>
+          <p>Integrates with the application menu and <code>apt</code>.</p>
+        </div>
+      </div>
+      <div class="note"><strong>Optional:</strong> <code>pkexec</code> for system paths, <code>gio</code> for Trash, <code>zenity</code> for the fallback UI. All are normal distro packages.</div>
+    </div>
+  </section>
+
+  <section id="shortcuts">
+    <div class="wrap split">
+      <div>
+        <div class="section-head">
+          <span class="kicker">Keyboard first</span>
+          <h2>Everything in reach.</h2>
+          <p>The app is built to be driven without a mouse - useful on phones, tablets and for power users.</p>
+        </div>
+        <table class="shortcuts">
+          <tbody>
+            <tr><td><kbd>Ctrl</kbd> + <kbd>F</kbd></td><td>Focus search</td></tr>
+            <tr><td><kbd>Ctrl</kbd> + <kbd>L</kbd></td><td>Focus the path bar</td></tr>
+            <tr><td><kbd>Ctrl</kbd> + <kbd>A</kbd></td><td>Select every loaded item</td></tr>
+            <tr><td><kbd>Space</kbd></td><td>Toggle ticks on selected rows</td></tr>
+            <tr><td><kbd>Delete</kbd></td><td>Trash checked / selected items</td></tr>
+            <tr><td><kbd>F2</kbd></td><td>Rename one item</td></tr>
+            <tr><td><kbd>F3</kbd></td><td>Preview / edit</td></tr>
+            <tr><td><kbd>F4</kbd></td><td>Open terminal here</td></tr>
+            <tr><td><kbd>F5</kbd></td><td>Rescan</td></tr>
+            <tr><td><kbd>F9</kbd></td><td>Show / hide sidebar</td></tr>
+            <tr><td><kbd>Ctrl</kbd> + <kbd>D</kbd></td><td>Bookmark this folder</td></tr>
+            <tr><td><kbd>Ctrl</kbd> + <kbd>H</kbd></td><td>Show / hide hidden files</td></tr>
+            <tr><td><kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>N</kbd></td><td>New folder</td></tr>
+            <tr><td><kbd>Alt</kbd> + <kbd>Left</kbd> / <kbd>Right</kbd></td><td>Back / forward</td></tr>
+            <tr><td><kbd>Alt</kbd> + <kbd>Up</kbd></td><td>Parent folder</td></tr>
+            <tr><td><kbd>Esc</kbd></td><td>Stop / clear search</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <div>
+        <div class="arch" style="margin-top: 12px">
+          <h3 style="margin: 0 0 14px; font-size: 16px">Under the hood</h3>
+          <div class="arch-row"><div class="arch-box accent"><strong>folder-clear.py</strong><span>CLI + Zenity</span></div></div>
+          <div class="arch-arrows">&#8595;</div>
+          <div class="arch-row">
+            <div class="arch-box"><strong>folder_clear_gui.py</strong><span>GTK 3 window</span></div>
+          </div>
+          <div class="arch-arrows">&#8595;</div>
+          <div class="arch-row">
+            <div class="arch-box"><strong>folder_clear_core.py</strong><span>scan &middot; safety &middot; tools</span></div>
+            <div class="arch-box"><strong>folder_clear_sync.py</strong><span>Matrix transport</span></div>
+          </div>
+          <div class="arch-arrows">&#8595;</div>
+          <div class="arch-row">
+            <div class="arch-box"><strong>Filesystem</strong><span>your machine</span></div>
+            <div class="arch-box"><strong>Homeserver</strong><span>your Matrix room</span></div>
+          </div>
+          <p class="dim" style="color: var(--muted); font-size: 13px; margin: 16px 0 0">The engine has no GUI imports, so it is shared by the GTK and Zenity interfaces and tested headlessly.</p>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section id="docs">
+    <div class="wrap">
+      <div class="section-head">
+        <span class="kicker">Documentation</span>
+        <h2>Read before you rm -rf.</h2>
+        <p>The repository ships a full manual: feature details, workflows, architecture, safety, Matrix setup and mobile notes.</p>
+      </div>
+      <div class="docs-grid">
+        <a class="doc-link" href="https://github.com/Ahmedbakr78/folder-clear/blob/main/README.md"><svg class="icon" fill="none" stroke="currentColor" stroke-width="1.8"><use href="#i-book"/></svg><span>README<small>Overview, features, install, FAQ</small></span></a>
+        <a class="doc-link" href="https://github.com/Ahmedbakr78/folder-clear/blob/main/docs/FEATURES.md"><svg class="icon" fill="none" stroke="currentColor" stroke-width="1.8"><use href="#i-folder"/></svg><span>Features<small>Every capability in detail</small></span></a>
+        <a class="doc-link" href="https://github.com/Ahmedbakr78/folder-clear/blob/main/docs/USAGE.md"><svg class="icon" fill="none" stroke="currentColor" stroke-width="1.8"><use href="#i-terminal"/></svg><span>Usage<small>Workflows and shortcuts</small></span></a>
+        <a class="doc-link" href="https://github.com/Ahmedbakr78/folder-clear/blob/main/docs/ARCHITECTURE.md"><svg class="icon" fill="none" stroke="currentColor" stroke-width="1.8"><use href="#i-hash"/></svg><span>Architecture<small>Modules, threads, data flow</small></span></a>
+        <a class="doc-link" href="https://github.com/Ahmedbakr78/folder-clear/blob/main/docs/SAFETY.md"><svg class="icon" fill="none" stroke="currentColor" stroke-width="1.8"><use href="#i-shield"/></svg><span>Safety<small>Guards, privileges, limits</small></span></a>
+        <a class="doc-link" href="https://github.com/Ahmedbakr78/folder-clear/blob/main/docs/SYNC.md"><svg class="icon" fill="none" stroke="currentColor" stroke-width="1.8"><use href="#i-sync"/></svg><span>Matrix sync<small>Setup, events and honest limits</small></span></a>
+        <a class="doc-link" href="https://github.com/Ahmedbakr78/folder-clear/blob/main/docs/MOBILE.md"><svg class="icon" fill="none" stroke="currentColor" stroke-width="1.8"><use href="#i-mobile"/></svg><span>Mobile<small>Small screens vs Android/iOS</small></span></a>
+        <a class="doc-link" href="https://github.com/Ahmedbakr78/folder-clear/blob/main/CONTRIBUTING.md"><svg class="icon" fill="none" stroke="currentColor" stroke-width="1.8"><use href="#i-edit"/></svg><span>Contributing<small>Setup, tests, safety rules</small></span></a>
+      </div>
+    </div>
+  </section>
+</main>
+
+<footer>
+  <div class="wrap footer-inner">
+    <div>
+      <strong style="color: var(--text)">Folder Clear</strong> &middot; MIT license &middot; made for Linux
+      <div style="margin-top: 4px">Every number and device shown by the app comes from your system - no demo data.</div>
+    </div>
+    <div class="footer-links">
+      <a href="https://github.com/Ahmedbakr78/folder-clear">GitHub</a>
+      <a href="https://github.com/Ahmedbakr78/folder-clear/issues">Issues</a>
+      <a href="https://github.com/Ahmedbakr78/folder-clear/releases">Releases</a>
+      <a href="https://github.com/Ahmedbakr78/folder-clear/blob/main/LICENSE">License</a>
+      <a href="https://github.com/Ahmedbakr78/folder-clear/blob/main/SECURITY.md">Security</a>
+    </div>
+  </div>
+</footer>
+
+<script>
+  (function () {
+    var root = document.documentElement;
+    var button = document.getElementById("theme-toggle");
+    var icon = document.getElementById("theme-icon");
+    var stored = null;
+    try { stored = localStorage.getItem("folder-clear-theme"); } catch (e) {}
+    var prefersLight = window.matchMedia && window.matchMedia("(prefers-color-scheme: light)").matches;
+    var theme = stored || (prefersLight ? "light" : "dark");
+
+    function apply(next) {
+      theme = next;
+      root.setAttribute("data-theme", theme);
+      icon.innerHTML = '<use href="#i-' + (theme === "dark" ? "sun" : "moon") + '"/>';
+      button.setAttribute("aria-label", theme === "dark" ? "Switch to light theme" : "Switch to dark theme");
+      var meta = document.querySelector('meta[name="theme-color"]');
+      if (meta) meta.setAttribute("content", theme === "dark" ? "#0f1115" : "#f7f6f3");
+      try { localStorage.setItem("folder-clear-theme", theme); } catch (e) {}
+    }
+
+    apply(theme);
+    button.addEventListener("click", function () { apply(theme === "dark" ? "light" : "dark"); });
+  })();
+</script>
+</body>
+</html>

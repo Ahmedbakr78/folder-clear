@@ -1,0 +1,58 @@
+name: Bug report
+description: Something is broken or crashes
+title: "[bug] "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for the report! Do not paste private file contents or tokens.
+        For security issues use SECURITY.md instead.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: What did you do, what did you expect, what happened instead?
+      placeholder: "1. Open /var\n2. Expand log\n3. ..."
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Folder Clear version
+      description: Output of `folder-clear --version`
+    validations:
+      required: true
+  - type: dropdown
+    id: session
+    attributes:
+      label: Session
+      options: [Wayland, X11, Unknown]
+    validations:
+      required: true
+  - type: textarea
+    id: system
+    attributes:
+      label: System
+      description: Distro, GTK/Python versions, desktop
+      placeholder: |
+        Ubuntu 24.04
+        GTK 3.24.41, Python 3.12.3
+        GNOME 46, Wayland
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Terminal output or logs
+      description: Run from a terminal to capture errors. Remove any private paths.
+      render: shell
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Checks
+      options:
+        - label: I searched the existing issues
+          required: true
+        - label: This is not a security vulnerability
+          required: true

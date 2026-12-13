@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Security issue
+    url: https://github.com/Ahmedbakr78
+    about: Please report vulnerabilities privately - see SECURITY.md, never in a public issue.
+  - name: Documentation
+    url: https://github.com/Ahmedbakr78
+    about: README and docs/ cover installation, usage, safety and Matrix sync.

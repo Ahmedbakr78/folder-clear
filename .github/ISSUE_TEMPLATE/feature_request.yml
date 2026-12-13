@@ -1,0 +1,44 @@
+name: Feature request
+description: Suggest a new feature or improvement
+title: "[feature] "
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What problem would it solve?
+      placeholder: "I want to ... but the app currently ..."
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: Your idea
+      description: How should it work? Mockups or key names are welcome.
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - Browsing / navigation
+        - Scanning / sizes
+        - File operations
+        - Tools
+        - Design / themes
+        - Mobile / small screens
+        - Matrix sync
+        - Docs / packaging
+        - Other
+    validations:
+      required: true
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Checks
+      options:
+        - label: I searched the existing issues
+          required: true
+        - label: This keeps the project dependency-free (or I explained why a dependency is needed)
+          required: false
