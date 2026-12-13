@@ -3,6 +3,23 @@
 All notable changes to Folder Clear are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/).
 
+## [2.2.1] - 2026-12-13
+
+### Added
+
+- The **sidebar is resizable**: drag the divider between the sidebar and the
+  file list. Its width is saved and restored (180-1000 px), and collapsing it
+  still works with `F9` / the header button.
+
+### Fixed
+
+- The **details inspector no longer stretches** across wide windows. It keeps
+  a sensible width (default 340 px, minimum 280), can still be dragged, and its
+  width is remembered per window size.
+- Folder rows that are **still being scanned show `…`** instead of a
+  misleading `0 B`, and the status bar shows the checked total with
+  `scanning…` while sizes are pending.
+
 ## [2.2.0] - 2026-12-13
 
 ### Added

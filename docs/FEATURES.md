@@ -20,6 +20,8 @@ icon does the same.
 - Every real mount point found in `/proc/mounts` (internal disks, USB sticks,
   network shares), each with free/total space from `statvfs`.
 - A BOOKMARKS section when you have saved folders.
+- The sidebar collapses with `F9` and is resizable: drag the divider, the
+  width is remembered.
 
 ### History
 Every location you visit is pushed onto a 100-entry history. Back and forward

@@ -32,7 +32,7 @@ from datetime import datetime
 from typing import Callable, Iterable, Optional
 
 APP_NAME = "Folder Clear"
-APP_VERSION = "2.2.0"
+APP_VERSION = "2.2.1"
 APP_ID = "io.github.ahmedbakr78.FolderClear"
 APP_DIR_NAME = "folder-clear"
 
@@ -882,6 +882,8 @@ DEFAULT_SETTINGS: dict = {
     "last_path": "/",
     "window_width": 1280,
     "window_height": 820,
+    "sidebar_width": 235,
+    "inspector_width": 340,
 }
 
 

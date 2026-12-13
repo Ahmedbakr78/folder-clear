@@ -79,7 +79,7 @@ Typical uses:
 | Real drives | Every non-pseudo mount from `/proc/mounts`, with free space |
 | Back / forward history | 100 locations, `Alt+Left` / `Alt+Right` |
 | Bookmarks | Persistent, managed from the sidebar or a dedicated dialog |
-| Collapsible sidebar | `F9`, rounded rows, optional slide |
+| Collapsible sidebar | `F9`, rounded rows, draggable width, optional slide |
 | Hidden files | Shown by default, toggled with `Ctrl+H` |
 | Sorting | Name, size or modification date, folders first |
 

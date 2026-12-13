@@ -799,7 +799,7 @@ FEATURE_CATALOG = (
             "Back / forward history plus persistent bookmarks",
             "Recursive search: contains, glob (*.png) or regular expression",
             "Show/hide hidden files, sort by name, size or date",
-            "Collapsible rounded sidebar with a responsive small-screen layout",
+            "Collapsible and resizable rounded sidebar with a responsive small-screen layout",
         ),
     ),
     (
@@ -3124,6 +3124,9 @@ class FolderClearWindow(Gtk.ApplicationWindow):
         self._root_total = 0
         self._root_scanned = False
         self._closing = False
+        self.sidebar_width = int(self.settings_data.get("sidebar_width", 235) or 235)
+        self._resizing_sidebar = False
+        self._resizing_inspector = False
         self._checked: set[str] = set()
         self._size_by_path: dict[str, int] = {}
         self._row_refs: dict[str, Gtk.TreeRowReference] = {}
@@ -3490,8 +3493,8 @@ class FolderClearWindow(Gtk.ApplicationWindow):
     def _build_body(self):
         self.root_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
         self.add(self.root_box)
-        self.main_hbox = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=0)
-        self.root_box.pack_start(self.main_hbox, True, True, 0)
+        self.main_paned = Gtk.Paned(orientation=Gtk.Orientation.HORIZONTAL)
+        self.root_box.pack_start(self.main_paned, True, True, 0)
 
         # sidebar -----------------------------------------------------------
         sidebar_scroll = Gtk.ScrolledWindow()
@@ -3509,12 +3512,13 @@ class FolderClearWindow(Gtk.ApplicationWindow):
         self.sidebar_revealer.set_transition_type(Gtk.RevealerTransitionType.SLIDE_RIGHT)
         self.sidebar_revealer.set_transition_duration(140)
         self.sidebar_revealer.add(sidebar_scroll)
-        self.main_hbox.pack_start(self.sidebar_revealer, False, False, 0)
+        self.main_paned.pack1(self.sidebar_revealer, False, False)
+        self.main_paned.connect("notify::position", self._on_main_paned_position)
         self._build_sidebar()
-        self.sidebar_revealer.set_reveal_child(self.sidebar_visible)
+        self._set_sidebar_revealed(self.sidebar_visible)
 
         right = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
-        self.main_hbox.pack_start(right, True, True, 0)
+        self.main_paned.pack2(right, True, False)
         right.pack_start(self.toolbar, False, False, 0)
 
         self.inner_paned = Gtk.Paned(orientation=Gtk.Orientation.HORIZONTAL)
@@ -3566,6 +3570,7 @@ class FolderClearWindow(Gtk.ApplicationWindow):
         self.inspector_scroll.get_style_context().add_class("inspector")
         self._build_inspector()
         self.inner_paned.pack2(self.inspector_scroll, False, False)
+        self.inner_paned.connect("notify::position", self._on_inner_paned_position)
         self.inner_paned.set_position(720)
         # honour saved inspector state after the widgets are built
         self._apply_inspector_visibility(self.show_inspector, save=False)
@@ -3749,7 +3754,10 @@ class FolderClearWindow(Gtk.ApplicationWindow):
         view_column.set_cell_data_func(
             renderer,
             lambda _c, cell, model, it, _d: cell.set_property(
-                "text", core.human_size(model.get_value(it, column))
+                "text",
+                "…"
+                if model.get_value(it, column) < 0
+                else core.human_size(model.get_value(it, column)),
             ),
         )
         return view_column
@@ -3853,6 +3861,7 @@ class FolderClearWindow(Gtk.ApplicationWindow):
         """Re-apply states that Gtk.Window.show_all() would override."""
         self._apply_inspector_visibility(self.show_inspector, save=False)
         self._apply_responsive()
+        GLib.idle_add(self._layout_inspector)
         if self._inspector_path is None:
             self._inspector_target_row.hide()
 
@@ -3920,6 +3929,8 @@ class FolderClearWindow(Gtk.ApplicationWindow):
     def _apply_inspector_visibility(self, visible: bool, save: bool = True):
         self.show_inspector = visible
         self.inspector_scroll.set_visible(visible and not self._phone)
+        if visible and not self._phone:
+            GLib.idle_add(self._layout_inspector)
         if save:
             self.settings_data["show_inspector"] = visible
             core.save_settings(self.settings_data)
@@ -3967,6 +3978,7 @@ class FolderClearWindow(Gtk.ApplicationWindow):
         width, height = self.get_size()
         self.settings_data["window_width"] = width
         self.settings_data["window_height"] = height
+        self.settings_data["sidebar_width"] = self.sidebar_width
         self.settings_data["theme"] = "dark" if self.dark else "light"
         self.settings_data["dry_run"] = self.dry_run
         core.save_settings(self.settings_data)
@@ -4055,7 +4067,7 @@ class FolderClearWindow(Gtk.ApplicationWindow):
         self.sidebar_visible = not self.sidebar_visible
         self.settings_data["sidebar_visible"] = self.sidebar_visible
         core.save_settings(self.settings_data)
-        self.sidebar_revealer.set_reveal_child(self.sidebar_visible)
+        self._set_sidebar_revealed(self.sidebar_visible)
         self._sync_sidebar_menu()
 
     def _on_sidebar_menu_toggled(self, active: bool):
@@ -4064,7 +4076,19 @@ class FolderClearWindow(Gtk.ApplicationWindow):
         self.sidebar_visible = bool(active)
         self.settings_data["sidebar_visible"] = self.sidebar_visible
         core.save_settings(self.settings_data)
-        self.sidebar_revealer.set_reveal_child(self.sidebar_visible)
+        self._set_sidebar_revealed(self.sidebar_visible)
+
+    def _set_sidebar_revealed(self, visible: bool):
+        if visible:
+            self.sidebar_revealer.set_visible(True)
+            self.sidebar_revealer.set_reveal_child(True)
+            self._resizing_sidebar = True
+            self.main_paned.set_position(self.sidebar_width)
+            self._resizing_sidebar = False
+        else:
+            self.sidebar_revealer.set_reveal_child(False)
+            # a visible-but-closed Revealer would still reserve the pane width
+            self.sidebar_revealer.set_visible(False)
 
     def _sync_sidebar_menu(self):
         if self._sidebar_menu_item is None:
@@ -4077,15 +4101,49 @@ class FolderClearWindow(Gtk.ApplicationWindow):
         compact = allocation.width < 820
         phone = allocation.width < 600
         if compact == self._compact and phone == self._phone:
+            self._layout_inspector()
             return
         was_compact = self._compact
         self._compact = compact
         self._phone = phone
         if compact and not was_compact:
-            self.sidebar_revealer.set_reveal_child(False)
+            self._set_sidebar_revealed(False)
         elif not compact and was_compact:
-            self.sidebar_revealer.set_reveal_child(self.sidebar_visible)
+            self._set_sidebar_revealed(self.sidebar_visible)
         self._apply_responsive()
+        self._layout_inspector()
+
+    def _on_main_paned_position(self, paned, _param):
+        if self._resizing_sidebar or not self.sidebar_visible:
+            return
+        position = paned.get_position()
+        if 180 <= position <= 1000:
+            self.sidebar_width = position
+            self.settings_data["sidebar_width"] = position
+
+    def _on_inner_paned_position(self, paned, _param):
+        if self._resizing_inspector or not self.inspector_scroll.get_visible():
+            return
+        width = paned.get_allocated_width()
+        position = paned.get_position()
+        if width > 0:
+            inspector_width = width - position
+            if 240 <= inspector_width <= width:
+                self.settings_data["inspector_width"] = inspector_width
+
+    def _layout_inspector(self) -> bool:
+        """Keep the details panel at its saved width when the window resizes."""
+        if not self.inspector_scroll.get_visible():
+            return False
+        width = int(self.inner_paned.get_allocated_width())
+        if width <= 0:
+            return False
+        desired = int(self.settings_data.get("inspector_width", 340) or 340)
+        desired = max(280, min(desired, max(280, width - 320)))
+        self._resizing_inspector = True
+        self.inner_paned.set_position(width - desired)
+        self._resizing_inspector = False
+        return False
 
     def _apply_responsive(self):
         for button in self._header_secondary:
@@ -4250,7 +4308,7 @@ class FolderClearWindow(Gtk.ApplicationWindow):
             size = info.size
             if info.is_dir:
                 known = self.size_scanner.known_size(info.path)
-                size = known if known is not None else 0
+                size = known if known is not None else -1
             row = (
                 False,
                 info.name,
@@ -4699,14 +4757,19 @@ class FolderClearWindow(Gtk.ApplicationWindow):
 
     def _update_stats(self):
         entries = self.model.iter_n_children(None)
-        checked_size = sum(self._size_by_path.get(p, 0) for p in self._checked)
+        checked_values = [self._size_by_path.get(p, -1) for p in self._checked]
+        checked_size = sum(max(0, value) for value in checked_values)
+        still_scanning = any(value < 0 for value in checked_values)
         usage = core.disk_usage(self.current_path)
         folder_text = (
             core.human_size(self._root_total) if self._root_scanned else "scanning..."
         )
         parts = [f"{folder_text} in folder", f"{entries} entries"]
         if self._checked:
-            parts.append(f"{len(self._checked)} checked ({core.human_size(checked_size)})")
+            size_text = core.human_size(checked_size) + (
+                ", scanning…" if still_scanning else ""
+            )
+            parts.append(f"{len(self._checked)} checked ({size_text})")
         if usage is not None:
             parts.append(f"{core.human_size(usage.free)} free of {core.human_size(usage.total)}")
         self.status_stats.set_text("   •   ".join(parts))
@@ -4746,9 +4809,9 @@ class FolderClearWindow(Gtk.ApplicationWindow):
         values = self._inspector_values
         values["Type"].set_text(info.type_label)
         if info.is_dir:
-            known = self._size_by_path.get(path)
+            known = self._size_by_path.get(path, -1)
             values["Size"].set_text(
-                core.human_size(known) if known is not None else "scanning..."
+                core.human_size(known) if known >= 0 else "scanning..."
             )
         else:
             values["Size"].set_text(core.human_size(info.size))
@@ -4951,7 +5014,7 @@ class FolderClearWindow(Gtk.ApplicationWindow):
             targets = [t for t in targets if not core.is_protected(t)]
             if not targets:
                 return
-        sizes = {t: self._size_by_path.get(t, 0) for t in targets}
+        sizes = {t: max(0, self._size_by_path.get(t, 0)) for t in targets}
         dialog = ConfirmDeleteDialog(self, targets, sizes, self.dry_run, prefer_trash)
         response = dialog.run()
         plan = dialog.get_plan() if response == Gtk.ResponseType.OK else None
@@ -5387,7 +5450,7 @@ class FolderClearWindow(Gtk.ApplicationWindow):
             while tree_iter is not None:
                 path = self.model.get_value(tree_iter, COL_PATH)
                 if path:
-                    size = self.model.get_value(tree_iter, COL_SIZE)
+                    size = max(0, self.model.get_value(tree_iter, COL_SIZE))
                     rows.append(
                         {
                             "path": path,

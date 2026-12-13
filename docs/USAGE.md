@@ -15,7 +15,7 @@ search mode and bookmarks are remembered in
 
 ## Finding your way
 
-- **Sidebar**: click a place or a drive.
+- **Sidebar**: click a place or a drive, drag its edge to resize it.
 - **Path bar**: type any path and press Enter.
 - **Up / Home / Back / Forward** in the header (or `Alt+Up`, `Alt+Left`,
   `Alt+Right`).
