@@ -3,6 +3,41 @@
 All notable changes to Folder Clear are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/).
 
+## [2.2.3] - 2026-12-13
+
+Full-app audit release.
+
+### Fixed
+
+- Pseudo-filesystem detection walks parent directories against a set instead
+  of comparing every path with every mount - much faster on systems with many
+  Docker/snap mounts.
+- Network drives no longer risk freezing the sidebar while their free space is
+  queried (`statvfs` can block on a dead NFS/CIFS server); they are labelled
+  "network drive" instead.
+- Keyboard shortcuts like `F5`, `F2`, `F9`, `Delete` or `Space` no longer fire
+  from text fields (path bar, search, editor) where they would interrupt typing.
+- The permissions dialog no longer runs `chown` when owner/group are unchanged,
+  and changing only the owner preserves the existing group.
+- Docker manager deletion now acts only on checked rows that are currently
+  visible - filtering cannot leave a hidden checked item to be deleted.
+- Copying items checks read *and* traverse permission for directories.
+- Inspector item counts are cancelled when the selection changes, so selecting
+  huge folders repeatedly no longer piles up threads.
+- Emptying the Trash keeps the `.trashinfo` metadata when a payload could not
+  be deleted, instead of orphaning the files.
+- Zip archives now preserve empty directories.
+- `folder-clear /path` opens a new window at that path instead of being
+  swallowed by the already-running instance (`NON_UNIQUE`).
+- Bulk rename defaults to `{name}{ext}` so it no longer strips extensions by
+  default.
+- AppImage and per-user installs ship the LICENSE/NOTICE files.
+
+### Changed
+
+- Sidebar mounts are listed once from the mount table; system/container
+  internals stay filtered.
+
 ## [2.2.2] - 2026-12-13
 
 ### Fixed

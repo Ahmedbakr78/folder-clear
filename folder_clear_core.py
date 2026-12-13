@@ -32,7 +32,7 @@ from datetime import datetime
 from typing import Callable, Iterable, Optional
 
 APP_NAME = "Folder Clear"
-APP_VERSION = "2.2.2"
+APP_VERSION = "2.2.3"
 APP_ID = "io.github.ahmedbakr78.FolderClear"
 APP_DIR_NAME = "folder-clear"
 
@@ -108,25 +108,58 @@ def read_mounts(mounts_file: str = "/proc/mounts") -> list[Mount]:
     return mounts
 
 
-def pseudo_mountpoints(mounts: Optional[Iterable[Mount]] = None) -> tuple[str, ...]:
-    """Return pseudo mount points, longest first, for prefix matching."""
+def pseudo_mountpoints(mounts: Optional[Iterable[Mount]] = None) -> frozenset[str]:
+    """Return pseudo mount points as a set for fast ancestor lookups."""
     if mounts is None:
         mounts = read_mounts()
-    points = {m.mountpoint for m in mounts if m.fstype in PSEUDO_FS_TYPES}
-    return tuple(sorted(points, key=len, reverse=True))
+    return frozenset(
+        (m.mountpoint.rstrip("/") or "/")
+        for m in mounts
+        if m.fstype in PSEUDO_FS_TYPES
+    )
 
 
-def is_pseudo_path(path: str, pseudo: tuple[str, ...]) -> bool:
+def is_pseudo_path(path: str, pseudo: frozenset[str]) -> bool:
     if not pseudo:
         return False
     p = os.path.abspath(path)
-    for mountpoint in pseudo:
-        base = mountpoint.rstrip("/") or "/"
-        if base == "/":
+    while True:
+        if p in pseudo:
             return True
-        if p == base or p.startswith(base + "/"):
-            return True
-    return False
+        if p == "/":
+            return False
+        parent = os.path.dirname(p)
+        if parent == p:
+            return False
+        p = parent
+
+
+NETWORK_FS_TYPES = frozenset(
+    {
+        "nfs",
+        "nfs4",
+        "cifs",
+        "smb3",
+        "smbfs",
+        "sshfs",
+        "fuse.sshfs",
+        "davfs",
+        "davfs2",
+        "9p",
+        "afs",
+        "ceph",
+        "glusterfs",
+        "fuse.rclone",
+        "fuse.smbnetfs",
+        "lustre",
+        "gpfs",
+    }
+)
+
+
+def is_network_fs(fstype: str) -> bool:
+    """True for filesystems where statvfs could block on a dead server."""
+    return fstype in NETWORK_FS_TYPES
 
 
 def real_mountpoints(mounts: Iterable[Mount]) -> list[str]:
@@ -499,7 +532,7 @@ def _check_stop(stop_event: Optional[threading.Event]) -> None:
 def _accumulate(
     root: str,
     stop_event: Optional[threading.Event],
-    pseudo: tuple[str, ...],
+    pseudo: frozenset[str],
 ) -> tuple[int, int, int]:
     """Recursively total apparent size / file count / dir count below root."""
     total = 0
@@ -536,7 +569,7 @@ def _accumulate(
 def scan_path(
     path: str,
     stop_event: Optional[threading.Event] = None,
-    pseudo: Optional[tuple[str, ...]] = None,
+    pseudo: Optional[frozenset[str]] = None,
     on_child: Optional[Callable[[str, int], None]] = None,
 ) -> ScanResult:
     """Scan *path* recursively.
@@ -591,7 +624,7 @@ def scan_path(
 def count_tree(
     path: str,
     stop_event: Optional[threading.Event] = None,
-    pseudo: Optional[tuple[str, ...]] = None,
+    pseudo: Optional[frozenset[str]] = None,
 ) -> tuple[int, int, int]:
     """Return (files, dirs, size) for the contents of *path*."""
     path = normalize_path(path)
@@ -630,7 +663,7 @@ def search_tree(
     query: str,
     limit: int = 5000,
     stop_event: Optional[threading.Event] = None,
-    pseudo: Optional[tuple[str, ...]] = None,
+    pseudo: Optional[frozenset[str]] = None,
     mode: str = "contains",
 ) -> list[str]:
     """Recursively find names matching *query*.
@@ -1189,9 +1222,17 @@ def create_archive(
                 _check_stop(stop_event)
                 base = os.path.basename(source.rstrip("/")) or "root"
                 if os.path.isdir(source) and not os.path.islink(source):
-                    for dirpath, _dirnames, filenames in os.walk(
+                    for dirpath, dirnames, filenames in os.walk(
                         source, onerror=lambda _e: None
                     ):
+                        if not dirnames and not filenames:
+                            relative = os.path.relpath(dirpath, source)
+                            empty_name = (
+                                base
+                                if relative == "."
+                                else os.path.join(base, relative)
+                            )
+                            archive.writestr(empty_name.rstrip("/") + "/", b"")
                         for name in filenames:
                             full = os.path.join(dirpath, name)
                             relative = os.path.relpath(full, source)
@@ -1375,26 +1416,41 @@ def restore_trash_item(item: TrashItem) -> str:
 
 
 def empty_trash(root: Optional[str] = None) -> int:
-    """Permanently remove everything in the Trash; returns removed file count."""
+    """Permanently remove everything in the Trash; returns removed file count.
+
+    Metadata is only removed for items whose payload is really gone, so a
+    failed deletion never orphans files without their .trashinfo.
+    """
     base = trash_dir(root)
+    files_dir = os.path.join(base, "files")
+    info_dir = os.path.join(base, "info")
     removed = 0
-    for sub in ("files", "info"):
-        directory = os.path.join(base, sub)
+    try:
+        names = os.listdir(files_dir)
+    except OSError:
+        names = []
+    for name in names:
+        path = os.path.join(files_dir, name)
         try:
-            names = os.listdir(directory)
+            if os.path.isdir(path) and not os.path.islink(path):
+                shutil.rmtree(path)
+            else:
+                os.unlink(path)
+            removed += 1
         except OSError:
+            pass
+    try:
+        infos = os.listdir(info_dir)
+    except OSError:
+        infos = []
+    for name in infos:
+        stem = name[: -len(".trashinfo")] if name.endswith(".trashinfo") else name
+        if os.path.lexists(os.path.join(files_dir, stem)):
             continue
-        for name in names:
-            path = os.path.join(directory, name)
-            try:
-                if os.path.isdir(path) and not os.path.islink(path):
-                    shutil.rmtree(path)
-                else:
-                    os.unlink(path)
-                if sub == "files":
-                    removed += 1
-            except OSError:
-                pass
+        try:
+            os.unlink(os.path.join(info_dir, name))
+        except OSError:
+            pass
     return removed
 
 

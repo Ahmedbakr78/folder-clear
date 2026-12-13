@@ -27,6 +27,7 @@ gi.require_version("GdkPixbuf", "2.0")
 from gi.repository import (  # noqa: E402
     Gdk,
     GdkPixbuf,
+    Gio,
     GLib,
     GObject,
     Gtk,
@@ -1840,7 +1841,7 @@ class BulkRenameDialog(Gtk.Dialog):
         row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
         row.pack_start(make_label("Pattern:"), False, False, 0)
         self._pattern = Gtk.Entry()
-        self._pattern.set_text("{name}")
+        self._pattern.set_text("{name}{ext}")
         self._pattern.set_hexpand(True)
         self._pattern.connect("changed", lambda _e: self._preview())
         row.pack_start(self._pattern, True, True, 0)
@@ -2856,11 +2857,18 @@ class DockerDialog(Gtk.Dialog):
     def _on_volume_toggled(self, _renderer, path):
         self._toggle_row(self._volume_store, path, 1, self._volume_checked)
 
-    def _targets(self, store, tree, id_column, checked_set, valid_ids):
-        valid = set(valid_ids)
-        chosen = [item for item in checked_set if item in valid]
+    def _targets(self, store, tree, id_column):
+        """Checked rows that are currently visible, else selected rows."""
+        chosen = []
+        tree_iter = store.iter_first()
+        while tree_iter is not None:
+            if store.get_value(tree_iter, 0):
+                value = store.get_value(tree_iter, id_column)
+                if value:
+                    chosen.append(value)
+            tree_iter = store.iter_next(tree_iter)
         if chosen:
-            return sorted(chosen)
+            return list(dict.fromkeys(chosen))
         model, rows = tree.get_selection().get_selected_rows()
         for tree_path in rows:
             tree_iter = model.get_iter(tree_path)
@@ -2910,13 +2918,7 @@ class DockerDialog(Gtk.Dialog):
     # -- actions -----------------------------------------------------------
 
     def _delete_images(self):
-        ids = self._targets(
-            self._image_store,
-            self._image_tree,
-            6,
-            self._image_checked,
-            [image.id for image in self._images],
-        )
+        ids = self._targets(self._image_store, self._image_tree, 6)
         if not ids:
             self._info("Delete images", "Tick an image or select a row first.")
             return
@@ -2945,13 +2947,7 @@ class DockerDialog(Gtk.Dialog):
         self._run_commands(title, [args])
 
     def _stop_containers(self):
-        ids = self._targets(
-            self._container_store,
-            self._container_tree,
-            5,
-            self._container_checked,
-            [c.id for c in self._containers],
-        )
+        ids = self._targets(self._container_store, self._container_tree, 5)
         if not ids:
             self._info("Stop containers", "Tick a container or select a row first.")
             return
@@ -2960,13 +2956,7 @@ class DockerDialog(Gtk.Dialog):
         self._run_commands("Stop containers", [["stop"] + ids])
 
     def _delete_containers(self):
-        ids = self._targets(
-            self._container_store,
-            self._container_tree,
-            5,
-            self._container_checked,
-            [c.id for c in self._containers],
-        )
+        ids = self._targets(self._container_store, self._container_tree, 5)
         if not ids:
             self._info("Remove containers", "Tick a container or select a row first.")
             return
@@ -2987,13 +2977,7 @@ class DockerDialog(Gtk.Dialog):
         self._run_commands("Prune containers", [["container", "prune", "-f"]])
 
     def _delete_volumes(self):
-        names = self._targets(
-            self._volume_store,
-            self._volume_tree,
-            1,
-            self._volume_checked,
-            [volume.name for volume in self._volumes],
-        )
+        names = self._targets(self._volume_store, self._volume_tree, 1)
         if not names:
             self._info("Delete volumes", "Tick a volume or select a row first.")
             return
@@ -3134,6 +3118,7 @@ class FolderClearWindow(Gtk.ApplicationWindow):
         self._inspector_path: str | None = None
         self._inspector_token = 0
         self._inspector_timeout = 0
+        self._inspector_stop: threading.Event | None = None
         self._search_event: threading.Event | None = None
         self._search_timeout = 0
         self._icon_cache: dict[tuple, str] = {}
@@ -3161,6 +3146,19 @@ class FolderClearWindow(Gtk.ApplicationWindow):
         self._mounts = core.read_mounts()
 
         self.set_title(core.APP_NAME)
+        icon_file = os.path.join(
+            os.path.dirname(os.path.abspath(__file__)),
+            "data",
+            "icons",
+            "io.github.ahmedbakr78.FolderClear-128.png",
+        )
+        if os.path.isfile(icon_file):
+            try:
+                self.set_icon_from_file(icon_file)
+            except GLib.Error:
+                pass
+        else:
+            self.set_icon_name(core.APP_ID)
         self.set_default_size(
             int(self.settings_data.get("window_width", 1280) or 1280),
             int(self.settings_data.get("window_height", 820) or 820),
@@ -3624,17 +3622,18 @@ class FolderClearWindow(Gtk.ApplicationWindow):
             place("folder-symbolic", os.path.basename(directory) or directory, directory, self._usage_text(directory))
 
         section("DRIVES")
-        for mountpoint in core.real_mountpoints(self._mounts):
+        for mount in self._mounts:
+            mountpoint = mount.mountpoint
             if mountpoint in self._sidebar_rows:
                 continue
-            if core.is_noise_mountpoint(mountpoint):
+            if mount.fstype in core.PSEUDO_FS_TYPES or core.is_noise_mountpoint(mountpoint):
                 continue
-            place(
-                "drive-harddisk-symbolic",
-                mountpoint,
-                mountpoint,
-                self._usage_text(mountpoint),
+            subtitle = (
+                "network drive"
+                if core.is_network_fs(mount.fstype)
+                else self._usage_text(mountpoint)
             )
+            place("drive-harddisk-symbolic", mountpoint, mountpoint, subtitle)
 
     def _rebuild_sidebar(self):
         for child in self.sidebar.get_children():
@@ -4157,8 +4156,11 @@ class FolderClearWindow(Gtk.ApplicationWindow):
             return False
         desired = int(self.settings_data.get("inspector_width", 340) or 340)
         desired = max(280, min(desired, max(280, width - 320)))
+        position = width - desired
+        if abs(int(self.inner_paned.get_position()) - position) <= 2:
+            return False
         self._resizing_inspector = True
-        self.inner_paned.set_position(width - desired)
+        self.inner_paned.set_position(position)
         self._resizing_inspector = False
         return False
 
@@ -4844,10 +4846,16 @@ class FolderClearWindow(Gtk.ApplicationWindow):
             self._inspector_target_row.hide()
         if info.is_dir:
             values["Items"].set_text("counting...")
+            if self._inspector_stop is not None:
+                self._inspector_stop.set()
+            stop_event = threading.Event()
+            self._inspector_stop = stop_event
 
             def count_work():
                 try:
-                    files, dirs, size = core.count_tree(path)
+                    files, dirs, size = core.count_tree(path, stop_event)
+                except core.ScanCancelled:
+                    return
                 except Exception:
                     files = dirs = size = 0
                 GLib.idle_add(self._inspector_counts_done, token, files, dirs, size)
@@ -4869,6 +4877,9 @@ class FolderClearWindow(Gtk.ApplicationWindow):
     def _clear_inspector(self):
         self._inspector_path = None
         self._inspector_token += 1
+        if self._inspector_stop is not None:
+            self._inspector_stop.set()
+            self._inspector_stop = None
         self.inspector_name.set_text("Nothing selected")
         self.inspector_path.set_text("")
         self.inspector_icon.set_from_icon_name("folder-symbolic", Gtk.IconSize.DIALOG)
@@ -5169,7 +5180,7 @@ class FolderClearWindow(Gtk.ApplicationWindow):
                     destination, os.W_OK
                 )
             else:
-                needs_root = not os.access(source, os.R_OK) or not os.access(
+                needs_root = not os.access(source, os.R_OK | os.X_OK) or not os.access(
                     destination, os.W_OK
                 )
             if needs_root:
@@ -5337,6 +5348,14 @@ class FolderClearWindow(Gtk.ApplicationWindow):
         if not values:
             return
         mode, owner, group = values
+        if mode == stat.S_IMODE(info.mode):
+            mode = None
+        if owner == info.owner:
+            owner = None
+        if group == info.group:
+            group = None
+        if mode is None and owner is None and group is None:
+            return
         if owner:
             try:
                 import pwd as pwd_module
@@ -5365,11 +5384,12 @@ class FolderClearWindow(Gtk.ApplicationWindow):
                 elif not self._privileged(["chmod", f"{mode:o}", "--", path]):
                     return
             if owner or group:
-                spec = (
-                    f"{owner}:{group}"
-                    if owner and group
-                    else (f"{owner}:" if owner else f":{group}")
-                )
+                if owner and group:
+                    spec = f"{owner}:{group}"
+                elif owner:
+                    spec = owner
+                else:
+                    spec = f":{group}"
                 if not self._privileged(["chown", "--", spec, path]):
                     return
         finally:
@@ -5740,6 +5760,11 @@ class FolderClearWindow(Gtk.ApplicationWindow):
         control = bool(state & Gdk.ModifierType.CONTROL_MASK)
         alt = bool(state & Gdk.ModifierType.MOD1_MASK)
         shift = bool(state & Gdk.ModifierType.SHIFT_MASK)
+        focus = self.get_focus()
+        if isinstance(focus, (Gtk.Entry, Gtk.TextView)) and key != Gdk.KEY_Escape:
+            # Text widgets keep their keys; only the global focus shortcuts stay.
+            if not (control and key in (Gdk.KEY_f, Gdk.KEY_l)):
+                return False
         if control and shift and key == Gdk.KEY_N:
             self._new_folder()
             return True
@@ -5825,7 +5850,9 @@ class FolderClearWindow(Gtk.ApplicationWindow):
             "• Zenity fallback for systems without GTK"
         )
         about.set_license_type(Gtk.License.AGPL_3_0)
-        about.set_icon_name("system-file-manager")
+        about.set_icon_name(
+            self._first_icon(core.APP_ID, "system-file-manager")
+        )
         about.run()
         about.destroy()
 
@@ -5837,7 +5864,11 @@ class FolderClearWindow(Gtk.ApplicationWindow):
 
 class FolderClearApp(Gtk.Application):
     def __init__(self, options):
-        super().__init__(application_id=core.APP_ID)
+        # NON_UNIQUE: `folder-clear /path` while the app is open must open a
+        # second window at that path instead of being swallowed by the first.
+        super().__init__(
+            application_id=core.APP_ID, flags=Gio.ApplicationFlags.NON_UNIQUE
+        )
         self.options = options
 
     def do_activate(self):

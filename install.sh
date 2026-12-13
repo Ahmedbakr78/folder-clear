@@ -23,6 +23,7 @@ refresh_caches() {
 if [[ "${1:-}" == "--uninstall" ]]; then
     rm -f "$BIN" "$DESKTOP" "$ICON"
     rm -rf "$APP_DIR"
+    rm -rf "$PREFIX/share/licenses/folder-clear"
     refresh_caches
     echo "Folder Clear removed from $PREFIX"
     exit 0
@@ -42,6 +43,8 @@ exec python3 "$APP_DIR/folder-clear.py" "\$@"
 EOF
 chmod 755 "$BIN"
 
+install -d "$PREFIX/share/licenses/folder-clear"
+install -m 644 "$SRC/LICENSE" "$SRC/NOTICE" "$PREFIX/share/licenses/folder-clear/"
 install -m 644 "$SRC/data/io.github.ahmedbakr78.FolderClear.desktop" "$DESKTOP"
 install -m 644 "$SRC/data/io.github.ahmedbakr78.FolderClear.svg" "$ICON"
 for size in 32 48 64 128 256 512; do

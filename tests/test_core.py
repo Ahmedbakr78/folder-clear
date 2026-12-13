@@ -240,6 +240,20 @@ class MountTests(unittest.TestCase):
         self.assertFalse(core.is_noise_mountpoint("/boot/efi"))
         self.assertFalse(core.is_noise_mountpoint("/media/ahmed/USB"))
 
+    def test_pseudo_path_ancestor_lookup(self):
+        pseudo = frozenset({"/mnt/usb", "/proc"})
+        self.assertTrue(core.is_pseudo_path("/mnt/usb/photos/a.jpg", pseudo))
+        self.assertTrue(core.is_pseudo_path("/proc/1/fd", pseudo))
+        self.assertFalse(core.is_pseudo_path("/mnt/usb2/photos", pseudo))
+        self.assertFalse(core.is_pseudo_path("/", pseudo))
+        self.assertFalse(core.is_pseudo_path("/tmp", frozenset()))
+
+    def test_network_filesystems(self):
+        self.assertTrue(core.is_network_fs("nfs4"))
+        self.assertTrue(core.is_network_fs("fuse.sshfs"))
+        self.assertFalse(core.is_network_fs("ext4"))
+        self.assertFalse(core.is_network_fs("tmpfs"))
+
 
 class ReportTests(TempTree):
     def test_reports(self):
@@ -397,6 +411,29 @@ class V2ToolboxTests(TempTree):
         self.assertEqual(core.empty_trash(base), 1)
         self.assertEqual(core.list_trash_items(base), [])
         self.assertEqual(os.listdir(os.path.join(base, "files")), [])
+
+    def test_empty_trash_keeps_info_when_payload_survives(self):
+        base = self._fake_trash()
+        files_dir = os.path.join(base, "files")
+        os.chmod(files_dir, 0o500)
+        try:
+            removed = core.empty_trash(base)
+            self.assertEqual(removed, 0)
+            self.assertTrue(
+                os.path.exists(os.path.join(base, "info", "old.txt.trashinfo"))
+            )
+        finally:
+            os.chmod(files_dir, 0o700)
+
+    def test_zip_keeps_empty_dirs(self):
+        os.makedirs(os.path.join(self.root, "src", "empty"))
+        self.make("src/full.txt", b"x")
+        destination = os.path.join(self.root, "out.zip")
+        core.create_archive([os.path.join(self.root, "src")], destination, "zip")
+        extracted = os.path.join(self.root, "extracted")
+        core.extract_archive(destination, extracted)
+        self.assertTrue(os.path.isdir(os.path.join(extracted, "src", "empty")))
+        self.assertTrue(os.path.isfile(os.path.join(extracted, "src", "full.txt")))
 
     def test_preview(self):
         text = self.make("t.txt", b"hello world")

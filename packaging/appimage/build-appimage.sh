@@ -50,6 +50,7 @@ mkdir -p "$APPDIR/usr/share/icons/hicolor/256x256/apps"
 install -m 644 "$SRC/folder-clear.py" "$SRC/folder_clear_gui.py" \
     "$SRC/folder_clear_core.py" "$SRC/folder_clear_sync.py" \
     "$SRC/folder_clear_docker.py" "$APPDIR/usr/share/folder-clear/"
+install -m 644 "$SRC/LICENSE" "$SRC/NOTICE" "$APPDIR/usr/share/folder-clear/"
 
 icon="$SRC/data/icons/io.github.ahmedbakr78.FolderClear-256.png"
 install -m 644 "$icon" "$APPDIR/io.github.ahmedbakr78.FolderClear.png"

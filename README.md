@@ -178,7 +178,7 @@ Remove with `./install.sh --uninstall`.
 
 ```bash
 ./packaging/build-deb.sh
-sudo apt install ./dist/folder-clear_2.2.0_all.deb
+sudo apt install ./dist/folder-clear_*_all.deb
 folder-clear
 ```
 
@@ -189,7 +189,7 @@ Debian package writer, so it also works on minimal systems.
 
 ```bash
 ./packaging/appimage/build-appimage.sh
-./dist/FolderClear-2.2.0-x86_64.AppImage
+./dist/FolderClear-*-x86_64.AppImage
 ```
 
 The AppImage bundles Folder Clear's sources and uses your system's Python and
@@ -506,10 +506,8 @@ The transport is private to your room and account, but it is **not**
 end-to-end encrypted. Use an unencrypted private room, or wait for an E2EE
 implementation.
 
-**Why are some folder sizes 0?**
-Either the scan is still running (the row updates when it finishes), the folder
-is a pseudo filesystem, or it is unreadable by your user. A stop button appears
-while scans are in flight.
+**Why do some folder sizes show "…"?**
+The scan for that folder is still running - the row updates as soon as it finishes. A stop button appears in the status bar while scans are in flight. A folder can also stay empty-looking if it is a pseudo filesystem or unreadable by your user; `0 B` means a folder was really scanned and is empty.
 
 **Why does it show apparent size instead of disk usage?**
 Apparent size is stable across filesystems and is what most cleanup decisions

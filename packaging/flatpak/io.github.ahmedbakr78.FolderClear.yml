@@ -41,7 +41,7 @@ modules:
     sources:
       - type: git
         url: https://github.com/Ahmedbakr78/folder-clear.git
-        tag: v2.2.0
+        tag: v2.2.3
         # Flathub requires a pinned commit. Fill this in after the v2.2.0 tag
         # exists (git rev-parse v2.2.0) before opening the submission PR:
         # commit: <40-char sha>

@@ -35,7 +35,7 @@ account.
    placeholder). Flathub reviewers expect screenshots; this project has none
    checked in because they must show the real running app.
 3. Pin the source commit in the manifest (`commit:` under `sources`).
-   `git rev-parse v2.2.0` gives it.
+   `git rev-parse v2.2.3` gives it.
 4. Fork `flathub/flathub`, check out the `new-pr` branch, create the folder
    `io.github.ahmedbakr78.FolderClear/` and copy the manifest there (Flathub
    keeps the manifest at the repository root of that folder).
