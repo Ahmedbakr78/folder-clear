@@ -3,6 +3,30 @@
 All notable changes to Folder Clear are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/).
 
+## [2.2.0] - 2026-12-13
+
+### Added
+
+- **New rounded logo** generated from the supplied artwork:
+  `data/icons/io.github.ahmedbakr78.FolderClear-{32..512}.png`, an SVG wrapper,
+  a 1280x640 social preview and `tools/generate_icons.py` to reproduce them.
+- **AppImage packaging** (`packaging/appimage/build-appimage.sh`): builds an
+  AppDir, downloads the official `appimagetool` on first use, works without
+  FUSE when building, and produces `dist/FolderClear-<version>-x86_64.AppImage`.
+- **Flatpak packaging** (`packaging/flatpak/`): GNOME-runtime manifest,
+  AppStream metainfo, sandbox launcher, plus a Flathub submission guide in
+  `docs/FLATPAK.md`.
+- **Pure-Python `.deb` builder** (`packaging/make_deb.py`) used automatically
+  when `dpkg-deb` is not installed; the produced package is a valid ar archive
+  with control/data members and md5sums.
+
+### Changed
+
+- `install.sh` and the `.deb` install the icon in every hicolor size.
+- The `.deb` ships the AppStream metainfo and the NOTICE file.
+- The website uses the new logo and documents the AppImage/Flatpak packages.
+- Version 2.2.0; the AppImage and `.deb` are built as 2.2.0 artifacts.
+
 ## [2.1.1] - 2026-12-13
 
 ### Changed

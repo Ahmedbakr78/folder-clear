@@ -207,6 +207,14 @@ timestamp, host, root).
 - **Zenity fallback** for minimal systems (`--zenity`), including folder
   navigation, multi-select, trash/permanent choice and dry-run text output.
 
+## Distribution and packaging
+
+- Per-user installer (`install.sh`, no sudo).
+- Native `.deb` with desktop entry, AppStream metadata, every icon size and license files.
+- AppImage built with the official appimagetool.
+- Flatpak manifest and Flathub submission documentation.
+- Icon set generated reproducibly by `tools/generate_icons.py`.
+
 ## Device sync (Matrix)
 
 Real Matrix client-server API transport (see the README and SYNC.md):

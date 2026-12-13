@@ -1,0 +1,47 @@
+# Folder Clear - Flatpak manifest
+#
+# Local build:
+#   flatpak install flathub org.gnome.Platform//48 org.gnome.Sdk//48
+#   flatpak-builder --user --install --force-clean build-dir \
+#       packaging/flatpak/io.github.ahmedbakr78.FolderClear.yml
+#   flatpak run io.github.ahmedbakr78.FolderClear
+#
+# Flathub submission: see docs/FLATPAK.md.
+app-id: io.github.ahmedbakr78.FolderClear
+runtime: org.gnome.Platform
+runtime-version: "48"
+sdk: org.gnome.Sdk
+command: folder-clear
+
+finish-args:
+  - --share=network
+  - --filesystem=host
+  - --socket=wayland
+  - --socket=fallback-x11
+  - --share=ipc
+  - --device=dri
+  - --talk-name=org.freedesktop.Notifications
+  # Docker / pkexec inside the sandbox (remove if Flathub rejects them):
+  # - --filesystem=/var/run/docker.sock
+  # - --talk-name=org.freedesktop.PolicyKit1
+  # - --talk-name=org.freedesktop.Flatpak
+
+modules:
+  - name: folder-clear
+    buildsystem: simple
+    build-commands:
+      - install -d /app/share/folder-clear
+      - install -m 644 folder-clear.py folder_clear_gui.py folder_clear_core.py folder_clear_sync.py folder_clear_docker.py /app/share/folder-clear/
+      - install -Dm 755 packaging/flatpak/folder-clear.sh /app/bin/folder-clear
+      - install -Dm 644 data/io.github.ahmedbakr78.FolderClear.desktop /app/share/applications/io.github.ahmedbakr78.FolderClear.desktop
+      - install -Dm 644 packaging/flatpak/io.github.ahmedbakr78.FolderClear.metainfo.xml /app/share/metainfo/io.github.ahmedbakr78.FolderClear.metainfo.xml
+      - for size in 32 48 64 128 256 512; do install -Dm644 data/icons/io.github.ahmedbakr78.FolderClear-$size.png /app/share/icons/hicolor/${size}x${size}/apps/io.github.ahmedbakr78.FolderClear.png; done
+      - install -Dm 644 LICENSE /app/share/licenses/io.github.ahmedbakr78.FolderClear/LICENSE
+      - install -Dm 644 NOTICE /app/share/licenses/io.github.ahmedbakr78.FolderClear/NOTICE
+    sources:
+      - type: git
+        url: https://github.com/Ahmedbakr78/folder-clear.git
+        tag: v2.2.0
+        # Flathub requires a pinned commit. Fill this in after the v2.2.0 tag
+        # exists (git rev-parse v2.2.0) before opening the submission PR:
+        # commit: <40-char sha>

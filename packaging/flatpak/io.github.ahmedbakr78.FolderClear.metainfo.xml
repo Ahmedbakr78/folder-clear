@@ -1,0 +1,81 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>io.github.ahmedbakr78.FolderClear</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>AGPL-3.0-or-later</project_license>
+  <name>Folder Clear</name>
+  <summary>Scan, inspect and manage folders across the whole Linux system</summary>
+  <developer id="io.github.ahmedbakr78">
+    <name>Ahmed ABOBAKR</name>
+  </developer>
+  <description>
+    <p>
+      Folder Clear is a full-system folder scanner and file controller.
+      It browses the entire filesystem lazily, computes folder sizes with a
+      four-worker background scanner, and lets you act on what you find:
+      move items to Trash or delete them permanently, move, copy, rename,
+      bulk rename, change permissions, preview or edit text files, view
+      images, compute checksums, compress and extract archives.
+    </p>
+    <p>
+      Extra tools include a duplicate finder, an empty-folder finder, a
+      big-file finder, a Trash manager, system information and JSON, CSV or
+      Markdown report export. Live folder watching reloads the view silently
+      when files change, and optional Matrix device sync shares files and
+      activity between devices in real time.
+    </p>
+    <p>
+      The app has light and dark themes, a responsive layout for small
+      screens, and a safety model with protected system roots, per-item
+      confirmation, a typed confirmation outside the home folder, Trash by
+      default, a dry-run mode and an audit log.
+    </p>
+  </description>
+  <launchable type="desktop-id">io.github.ahmedbakr78.FolderClear.desktop</launchable>
+  <url type="homepage">https://github.com/Ahmedbakr78/folder-clear</url>
+  <url type="bugtracker">https://github.com/Ahmedbakr78/folder-clear/issues</url>
+  <url type="vcs-browser">https://github.com/Ahmedbakr78/folder-clear</url>
+  <categories>
+    <category>System</category>
+    <category>FileTools</category>
+    <category>Utility</category>
+  </categories>
+  <keywords>
+    <keyword>folder</keyword>
+    <keyword>disk</keyword>
+    <keyword>cleanup</keyword>
+    <keyword>duplicate</keyword>
+    <keyword>trash</keyword>
+    <keyword>docker</keyword>
+    <keyword>sync</keyword>
+  </keywords>
+  <provides>
+    <binary>folder-clear</binary>
+  </provides>
+  <content_rating type="oars-1.1"/>
+  <!-- Add real screenshots before submitting to Flathub:
+       <screenshots>
+         <screenshot type="default">
+           <image>https://raw.githubusercontent.com/.../screenshot.png</image>
+           <caption>...</caption>
+         </screenshot>
+       </screenshots>
+  -->
+  <releases>
+    <release version="2.2.0" date="2026-12-13">
+      <description>
+        <p>Packaging release: AppImage, Flatpak manifest, native .deb and a new rounded logo.</p>
+      </description>
+    </release>
+    <release version="2.1.1" date="2026-12-13">
+      <description>
+        <p>Relicensed to AGPL-3.0-or-later.</p>
+      </description>
+    </release>
+    <release version="2.1.0" date="2026-12-13">
+      <description>
+        <p>Added the Docker images, containers, volumes and build-cache manager.</p>
+      </description>
+    </release>
+  </releases>
+</component>

@@ -44,6 +44,10 @@ chmod 755 "$BIN"
 
 install -m 644 "$SRC/data/io.github.ahmedbakr78.FolderClear.desktop" "$DESKTOP"
 install -m 644 "$SRC/data/io.github.ahmedbakr78.FolderClear.svg" "$ICON"
+for size in 32 48 64 128 256 512; do
+    install -Dm644 "$SRC/data/icons/io.github.ahmedbakr78.FolderClear-$size.png" \
+        "$PREFIX/share/icons/hicolor/${size}x${size}/apps/io.github.ahmedbakr78.FolderClear.png"
+done
 refresh_caches
 
 echo "Folder Clear installed."

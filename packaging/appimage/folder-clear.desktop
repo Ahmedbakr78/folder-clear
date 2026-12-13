@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Folder Clear
+GenericName=System Folder Scanner
+Comment=Scan, inspect and manage folders across the whole Linux system
+Exec=folder-clear
+Icon=io.github.ahmedbakr78.FolderClear
+Terminal=false
+Categories=System;Utility;FileManager;
+Keywords=scan;disk;folder;cleanup;files;system;docker;sync;
+StartupNotify=true

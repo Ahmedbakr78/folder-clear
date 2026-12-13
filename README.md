@@ -1,5 +1,7 @@
 # Folder Clear
 
+<p align="center"><img src="data/icons/io.github.ahmedbakr78.FolderClear-128.png" width="120" alt="Folder Clear logo"></p>
+
 **A full-system folder scanner and file controller for Linux.**
 
 Folder Clear lets you walk the entire filesystem, see where the space went, and
@@ -176,9 +178,34 @@ Remove with `./install.sh --uninstall`.
 
 ```bash
 ./packaging/build-deb.sh
-sudo apt install ./dist/folder-clear_2.0.0_all.deb
+sudo apt install ./dist/folder-clear_2.2.0_all.deb
 folder-clear
 ```
+
+The builder uses `dpkg-deb` when available and otherwise a built-in pure-Python
+Debian package writer, so it also works on minimal systems.
+
+### AppImage
+
+```bash
+./packaging/appimage/build-appimage.sh
+./dist/FolderClear-2.2.0-x86_64.AppImage
+```
+
+The AppImage bundles Folder Clear's sources and uses your system's Python and
+GTK 3. The official `appimagetool` is downloaded on the first build. On systems
+without FUSE, run it with `APPIMAGE_EXTRACT_AND_RUN=1`.
+
+### Flatpak (Flathub-ready draft)
+
+```bash
+flatpak-builder --user --install --force-clean build-dir \
+    packaging/flatpak/io.github.ahmedbakr78.FolderClear.yml
+flatpak run io.github.ahmedbakr78.FolderClear
+```
+
+Manifest, AppStream metadata and a full Flathub submission guide live in
+[packaging/flatpak](packaging/flatpak) and [docs/FLATPAK.md](docs/FLATPAK.md).
 
 ---
 
@@ -405,9 +432,10 @@ folder_clear_core.py       engine (no GUI imports)
 folder_clear_sync.py       optional Matrix sync
 folder_clear_docker.py     Docker images / containers / volumes / cache manager
 install.sh                 per-user installer / uninstaller
-data/                      desktop entry and SVG icon
-docs/                      architecture, features, safety, sync, mobile, website
-packaging/build-deb.sh      .deb builder
+data/                      desktop entry, SVG and PNG icons, source artwork
+docs/                      architecture, features, safety, sync, mobile, flatpak, website
+packaging/                 .deb builder (+ pure-Python fallback), AppImage, Flatpak
+tools/                     icon generator (development only)
 tests/                     headless unit tests
 ```
 
@@ -449,6 +477,7 @@ development and must be visually checked on a real desktop.
 - [docs/SAFETY.md](docs/SAFETY.md) - the safety model
 - [docs/SYNC.md](docs/SYNC.md) - Matrix setup and limits
 - [docs/MOBILE.md](docs/MOBILE.md) - small screens, Linux phones, Android/iOS
+- [docs/FLATPAK.md](docs/FLATPAK.md) - Flatpak build and Flathub submission
 - [docs/index.html](docs/index.html) - the project website
 - [CHANGELOG.md](CHANGELOG.md) - version history
 - [CONTRIBUTING.md](CONTRIBUTING.md) - development setup

@@ -74,8 +74,8 @@
   .nav-inner { display: flex; align-items: center; gap: 18px; height: 62px; }
   .brand { display: flex; align-items: center; gap: 10px; font-weight: 750; letter-spacing: -0.01em; color: var(--text); font-size: 17px; }
   .brand:hover { text-decoration: none; }
-  .brand-mark { width: 30px; height: 30px; border-radius: 9px; background: linear-gradient(135deg, var(--accent), var(--accent-2)); display: grid; place-items: center; color: #fff; }
-  .brand-mark .icon { width: 18px; height: 18px; }
+  .brand-mark { width: 30px; height: 30px; border-radius: 9px; overflow: hidden; display: grid; place-items: center; border: 1px solid var(--border-strong); background: none; }
+  .brand-mark img { width: 100%; height: 100%; display: block; }
   .nav-links { display: flex; gap: 4px; margin-left: auto; align-items: center; }
   .nav-links a { color: var(--muted); padding: 7px 11px; border-radius: 9px; font-size: 14px; }
   .nav-links a:hover { background: var(--panel-2); color: var(--text); text-decoration: none; }
@@ -258,7 +258,7 @@
 <header class="nav">
   <div class="wrap nav-inner">
     <a class="brand" href="#top">
-      <span class="brand-mark"><svg class="icon" fill="none" stroke="currentColor" stroke-width="1.8"><use href="#i-folder"/></svg></span>
+      <span class="brand-mark"><img src="assets/logo.png" alt="Folder Clear logo"></span>
       Folder Clear
     </a>
     <nav class="nav-links" aria-label="Main">
@@ -547,8 +547,21 @@ folder-clear</pre>
         <div class="install-card">
           <div class="install-head"><h3>Native .deb</h3><span class="install-tag">system-wide</span></div>
           <pre>./packaging/build-deb.sh
-sudo apt install ./dist/folder-clear_2.0.0_all.deb</pre>
+sudo apt install ./dist/folder-clear_2.2.0_all.deb</pre>
           <p>Integrates with the application menu and <code>apt</code>.</p>
+        </div>
+        <div class="install-card">
+          <div class="install-head"><h3>AppImage</h3><span class="install-tag">portable</span></div>
+          <pre>./packaging/appimage/build-appimage.sh
+./dist/FolderClear-2.2.0-x86_64.AppImage</pre>
+          <p>Runs anywhere with FUSE. Uses the host's Python + GTK 3.</p>
+        </div>
+        <div class="install-card">
+          <div class="install-head"><h3>Flatpak</h3><span class="install-tag">Flathub draft</span></div>
+          <pre>flatpak-builder --user --install --force-clean \
+  build-dir packaging/flatpak/\
+  io.github.ahmedbakr78.FolderClear.yml</pre>
+          <p>Manifest, AppStream metadata and submission guide are included.</p>
         </div>
       </div>
       <div class="note"><strong>Optional:</strong> <code>pkexec</code> for system paths, <code>gio</code> for Trash, <code>zenity</code> for the fallback UI. All are normal distro packages.</div>
