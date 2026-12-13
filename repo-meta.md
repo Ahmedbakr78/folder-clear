@@ -32,10 +32,10 @@ GitHub Pages from the `docs/` folder -> `https://ahmedbakr78.github.io/folder-cl
 
 ## Release
 
-- Tag: `v2.1.0`
-- Title: `Folder Clear 2.1.0 - Docker images, containers, volumes and caches`
-- Notes: [release/RELEASE_NOTES_v2.1.0.md](../release/RELEASE_NOTES_v2.1.0.md)
-- Asset: `dist/folder-clear-2.1.0.tar.gz`
+- Tag: `v2.1.1`
+- Title: `Folder Clear 2.1.1 - AGPL-3.0 license`
+- Notes: [release/RELEASE_NOTES_v2.1.1.md](../release/RELEASE_NOTES_v2.1.1.md)
+- Asset: `dist/folder-clear-2.1.1.tar.gz`
 
 ## Commands (run in this folder, with gh authenticated)
 
@@ -61,9 +61,9 @@ gh repo edit --description "Full-system folder scanner and file controller for L
 gh api repos/{owner}/{repo}/pages -X POST -f build_type=workflow
 
 # release
-gh release create v2.1.0 dist/folder-clear-2.1.0.tar.gz \
-  --title "Folder Clear 2.1.0" \
-  --notes-file release/RELEASE_NOTES_v2.1.0.md
+gh release create v2.1.1 dist/folder-clear-2.1.1.tar.gz \
+  --title "Folder Clear 2.1.1" \
+  --notes-file release/RELEASE_NOTES_v2.1.1.md
 ```
 
 ## Suggested social preview

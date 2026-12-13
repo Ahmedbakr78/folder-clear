@@ -498,4 +498,5 @@ are based on. Sparse files may therefore look bigger than they are on disk.
 
 ## License
 
-MIT - see [LICENSE](LICENSE).
+GNU Affero General Public License v3.0 or later (AGPL-3.0-or-later) - see
+[LICENSE](LICENSE).

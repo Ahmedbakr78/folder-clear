@@ -32,6 +32,7 @@ install -m 644 "$SRC/data/io.github.ahmedbakr78.FolderClear.desktop" \
 install -m 644 "$SRC/data/io.github.ahmedbakr78.FolderClear.svg" \
     "$ROOT/usr/share/icons/hicolor/scalable/apps/"
 install -m 644 "$SRC/README.md" "$ROOT/usr/share/doc/$PKG/README.md"
+install -m 644 "$SRC/LICENSE" "$ROOT/usr/share/doc/$PKG/LICENSE"
 
 cat >"$ROOT/DEBIAN/control" <<EOF
 Package: $PKG

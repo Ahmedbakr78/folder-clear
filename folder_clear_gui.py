@@ -5744,7 +5744,7 @@ class FolderClearWindow(Gtk.ApplicationWindow):
             "• Light and dark themes, details inspector, JSON/CSV/Markdown export\n"
             "• Zenity fallback for systems without GTK"
         )
-        about.set_license_type(Gtk.License.MIT_X11)
+        about.set_license_type(Gtk.License.AGPL_3_0)
         about.set_icon_name("system-file-manager")
         about.run()
         about.destroy()
