@@ -8,9 +8,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/).
 ### Changed
 
 - **License changed from MIT to the GNU Affero General Public License v3.0 or
-  later (AGPL-3.0-or-later).** The LICENSE file now contains the full official
-  AGPL text plus the project notice; the About dialog, README and website state
-  AGPL-3.0.
+  later (AGPL-3.0-or-later).** LICENSE now contains the official AGPL text,
+  NOTICE the project copyright statement; the About dialog, README and website
+  state AGPL-3.0.
 
 ## [2.1.0] - 2026-12-13
 
