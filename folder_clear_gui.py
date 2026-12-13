@@ -34,6 +34,7 @@ from gi.repository import (  # noqa: E402
 )
 
 import folder_clear_core as core  # noqa: E402
+import folder_clear_docker as docker_tools  # noqa: E402
 import folder_clear_sync as matrix_sync  # noqa: E402
 
 # ---------------------------------------------------------------------------
@@ -835,6 +836,7 @@ FEATURE_CATALOG = (
             "Empty-folder finder with one-click cleanup",
             "Big-file finder with adjustable minimum size",
             "Freedesktop Trash manager: restore or empty deleted files",
+            "Docker manager: images, containers, volumes, build cache, prune",
             "Matrix device sync: share files and activity in real time (optional, experimental)",
             "System information: account, groups, kernel, distro, mounts",
             "Bookmark manager and JSON / CSV / Markdown report export",
@@ -2338,6 +2340,754 @@ class SyncDialog(Gtk.Dialog):
             self._set_status(f"Cannot open: {exc}")
 
 
+class DockerDialog(Gtk.Dialog):
+    """Inspect and clean Docker images, containers, volumes and caches."""
+
+    def __init__(self, parent):
+        super().__init__()
+        self.set_title("Docker Images & Caches")
+        self.set_transient_for(parent)
+        self.set_modal(True)
+        self.set_default_size(1020, 760)
+        self.add_button("Close", Gtk.ResponseType.CLOSE)
+        self._parent = parent
+        self._alive = True
+        self._busy = False
+        self._runner = docker_tools.DockerRunner(False)
+        self._images: list[docker_tools.DockerImage] = []
+        self._containers: list[docker_tools.DockerContainer] = []
+        self._volumes: list[docker_tools.DockerVolume] = []
+        self._image_checked: set[str] = set()
+        self._container_checked: set[str] = set()
+        self._volume_checked: set[str] = set()
+        self.connect("destroy", self._on_destroy)
+
+        box = _dialog_box(self)
+        if not docker_tools.docker_available():
+            message = make_label(
+                "Docker was not found on this system.\n\n"
+                "Install Docker Engine first (Ubuntu: sudo apt install docker.io "
+                "or follow docs.docker.com), start the daemon, and reopen this window.",
+                wrap=True,
+            )
+            box.pack_start(message, False, False, 0)
+            self.show_all()
+            return
+
+        top = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        refresh = make_button(label="Refresh", icon="view-refresh-symbolic")
+        refresh.connect("clicked", lambda _b: self._reload())
+        top.pack_start(refresh, False, False, 0)
+        self._admin = Gtk.CheckButton(
+            label="Run Docker commands with administrator rights (pkexec)"
+        )
+        self._admin.set_tooltip_text(
+            "Use this when the Docker daemon socket is only readable by root. "
+            "Each command group asks for your password."
+        )
+        if not docker_tools.pkexec_available():
+            self._admin.set_sensitive(False)
+            self._admin.set_tooltip_text("pkexec is not installed")
+        self._admin.connect("toggled", self._on_admin_toggled)
+        top.pack_start(self._admin, False, False, 0)
+        self._status = make_label("", dim=True, ellipsize=Pango.EllipsizeMode.END)
+        self._status.set_hexpand(True)
+        top.pack_end(self._status, True, True, 0)
+        box.pack_start(top, False, False, 0)
+
+        self._notebook = Gtk.Notebook()
+        self._notebook.append_page(self._build_images_page(), Gtk.Label(label="Images"))
+        self._notebook.append_page(
+            self._build_containers_page(), Gtk.Label(label="Containers")
+        )
+        self._notebook.append_page(self._build_volumes_page(), Gtk.Label(label="Volumes"))
+        self._notebook.append_page(self._build_cache_page(), Gtk.Label(label="Cache & Summary"))
+        box.pack_start(self._notebook, True, True, 0)
+
+        log_frame = Gtk.Frame()
+        log_frame.set_label("Command log")
+        log_scroll = Gtk.ScrolledWindow()
+        log_scroll.set_policy(Gtk.PolicyType.AUTOMATIC, Gtk.PolicyType.AUTOMATIC)
+        log_scroll.set_min_content_height(130)
+        self._log_view = Gtk.TextView()
+        self._log_view.set_editable(False)
+        self._log_view.set_monospace(True)
+        self._log_view.set_cursor_visible(False)
+        self._log_view.set_wrap_mode(Gtk.WrapMode.WORD_CHAR)
+        self._log_buffer = self._log_view.get_buffer()
+        log_scroll.add(self._log_view)
+        log_frame.add(log_scroll)
+        log_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        clear = make_button(label="Clear Log")
+        clear.connect("clicked", lambda _b: self._log_buffer.set_text(""))
+        log_row.pack_end(clear, False, False, 0)
+        log_frame_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+        log_frame_box.pack_start(log_frame, True, True, 0)
+        log_frame_box.pack_start(log_row, False, False, 0)
+        box.pack_start(log_frame_box, False, False, 0)
+        self.show_all()
+        self._reload()
+
+    # -- infrastructure ----------------------------------------------------
+
+    def _on_destroy(self, *_args):
+        self._alive = False
+
+    def _log(self, text: str) -> bool:
+        if not self._alive:
+            return False
+        self._log_buffer.insert(self._log_buffer.get_end_iter(), text + "\n")
+        mark = self._log_buffer.create_mark(
+            None, self._log_buffer.get_end_iter(), False
+        )
+        self._log_view.scroll_mark_onscreen(mark)
+        return False
+
+    def _log_async(self, text: str):
+        GLib.idle_add(self._log, text)
+
+    def _set_status(self, text: str) -> bool:
+        if self._alive:
+            self._status.set_text(text)
+        return False
+
+    def _reload(self):
+        if self._busy or not self._alive:
+            return
+        self._busy = True
+        self._set_status("Loading Docker information...")
+        runner = self._runner
+        self._image_checked.clear()
+        self._container_checked.clear()
+        self._volume_checked.clear()
+
+        def work():
+            data = {}
+            errors = []
+            jobs = (
+                ("images", ["image", "ls", "--no-trunc", "--format", "{{json .}}"]),
+                ("containers", ["ps", "-a", "--no-trunc", "--format", "{{json .}}"]),
+                ("volumes", ["volume", "ls", "--format", "{{json .}}"]),
+                ("summary", ["system", "df", "--format", "{{json .}}"]),
+            )
+            for key, args in jobs:
+                result = runner.run(args, timeout=120)
+                if result.ok:
+                    data[key] = result.stdout
+                else:
+                    errors.append(f"{key}: {result.stderr.strip() or 'command failed'}")
+            volume_details = {}
+            if data.get("volumes"):
+                names = [v.name for v in docker_tools.parse_volumes(data["volumes"])]
+                for start in range(0, len(names), 50):
+                    chunk = names[start : start + 50]
+                    result = runner.run(
+                        [
+                            "volume",
+                            "inspect",
+                            "--format",
+                            "{{.Name}}\t{{.Driver}}\t{{.Mountpoint}}",
+                        ]
+                        + chunk,
+                        timeout=120,
+                    )
+                    if result.ok:
+                        volume_details.update(
+                            docker_tools.parse_volume_inspect(result.stdout)
+                        )
+            GLib.idle_add(self._apply_reload, data, errors, volume_details)
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def _apply_reload(self, data, errors, volume_details) -> bool:
+        if not self._alive:
+            return False
+        self._images = docker_tools.parse_images(data.get("images", ""))
+        self._containers = docker_tools.parse_containers(data.get("containers", ""))
+        self._volumes = docker_tools.parse_volumes(data.get("volumes", ""))
+        for volume in self._volumes:
+            if volume.name in volume_details:
+                volume.driver, volume.mountpoint = volume_details[volume.name]
+        self._populate_images()
+        self._populate_containers()
+        self._populate_volumes()
+        self._populate_summary(docker_tools.parse_summary(data.get("summary", "")))
+        for error in errors:
+            self._log("ERROR: " + error)
+        if any(docker_tools.permission_problem(error) for error in errors):
+            self._log(
+                "Permission denied: enable the administrator toggle above, or add "
+                "your user to the docker group (sudo usermod -aG docker $USER) and log in again."
+            )
+        self._set_status(
+            f"{len(self._images)} images, {len(self._containers)} containers, "
+            f"{len(self._volumes)} volumes"
+        )
+        self._busy = False
+        return False
+
+    # -- pages -------------------------------------------------------------
+
+    def _build_images_page(self):
+        page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        bar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        self._image_filter = Gtk.SearchEntry()
+        self._image_filter.set_placeholder_text("Filter images...")
+        self._image_filter.connect("search-changed", lambda _e: self._populate_images())
+        bar.pack_start(self._image_filter, True, True, 0)
+        self._only_dangling = Gtk.CheckButton(label="Dangling only")
+        self._only_dangling.connect("toggled", lambda _c: self._populate_images())
+        bar.pack_start(self._only_dangling, False, False, 0)
+        delete = make_button(
+            label="Delete Selected", icon="user-trash-symbolic", style="danger"
+        )
+        delete.connect("clicked", lambda _b: self._delete_images())
+        bar.pack_start(delete, False, False, 0)
+        prune_dangling = make_button(label="Prune Dangling")
+        prune_dangling.set_tooltip_text("docker image prune -f")
+        prune_dangling.connect("clicked", lambda _b: self._prune_images(False))
+        bar.pack_start(prune_dangling, False, False, 0)
+        prune_unused = make_button(label="Prune Unused Images")
+        prune_unused.set_tooltip_text("docker image prune -a -f")
+        prune_unused.connect("clicked", lambda _b: self._prune_images(True))
+        bar.pack_start(prune_unused, False, False, 0)
+        page.pack_start(bar, False, False, 0)
+
+        self._image_store = Gtk.ListStore(
+            bool, str, str, str, GObject.TYPE_INT64, str, str
+        )
+        tree = Gtk.TreeView(model=self._image_store)
+        toggle = Gtk.CellRendererToggle()
+        toggle.connect("toggled", self._on_image_toggled)
+        tree.append_column(Gtk.TreeViewColumn("", toggle, active=0))
+        for index, title, expand in (
+            (1, "Repository", True),
+            (2, "Tag", False),
+            (4, "Size", False),
+            (5, "Created", False),
+            (6, "Image ID", False),
+        ):
+            renderer = Gtk.CellRendererText()
+            renderer.set_property("ellipsize", Pango.EllipsizeMode.MIDDLE)
+            if index == 4:
+                renderer.set_property("xalign", 1.0)
+                column = Gtk.TreeViewColumn(title, renderer)
+                column.set_cell_data_func(
+                    renderer,
+                    lambda _c, cell, model, it, _d: cell.set_property(
+                        "text", core.human_size(model.get_value(it, 4))
+                    ),
+                )
+            elif index == 6:
+                column = Gtk.TreeViewColumn(title, renderer)
+                column.set_cell_data_func(
+                    renderer,
+                    lambda _c, cell, model, it, _d: cell.set_property(
+                        "text", model.get_value(it, 6).replace("sha256:", "")[:12]
+                    ),
+                )
+            else:
+                column = Gtk.TreeViewColumn(title, renderer, text=index)
+            column.set_resizable(True)
+            column.set_expand(expand)
+            tree.append_column(column)
+        tree.get_selection().set_mode(Gtk.SelectionMode.MULTIPLE)
+        self._image_tree = tree
+        scroll = Gtk.ScrolledWindow()
+        scroll.set_policy(Gtk.PolicyType.AUTOMATIC, Gtk.PolicyType.AUTOMATIC)
+        scroll.add(tree)
+        page.pack_start(scroll, True, True, 0)
+        self._image_summary = make_label("", dim=True)
+        page.pack_start(self._image_summary, False, False, 0)
+        return page
+
+    def _build_containers_page(self):
+        page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        bar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        self._container_filter = Gtk.SearchEntry()
+        self._container_filter.set_placeholder_text("Filter containers...")
+        self._container_filter.connect(
+            "search-changed", lambda _e: self._populate_containers()
+        )
+        bar.pack_start(self._container_filter, True, True, 0)
+        self._only_stopped = Gtk.CheckButton(label="Stopped only")
+        self._only_stopped.connect("toggled", lambda _c: self._populate_containers())
+        bar.pack_start(self._only_stopped, False, False, 0)
+        stop = make_button(label="Stop Selected", icon="process-stop-symbolic")
+        stop.connect("clicked", lambda _b: self._stop_containers())
+        bar.pack_start(stop, False, False, 0)
+        remove = make_button(
+            label="Remove Selected", icon="user-trash-symbolic", style="danger"
+        )
+        remove.connect("clicked", lambda _b: self._delete_containers())
+        bar.pack_start(remove, False, False, 0)
+        prune = make_button(label="Prune Stopped")
+        prune.set_tooltip_text("docker container prune -f")
+        prune.connect("clicked", lambda _b: self._prune_containers())
+        bar.pack_start(prune, False, False, 0)
+        page.pack_start(bar, False, False, 0)
+
+        self._container_store = Gtk.ListStore(bool, str, str, str, str, str)
+        tree = Gtk.TreeView(model=self._container_store)
+        toggle = Gtk.CellRendererToggle()
+        toggle.connect("toggled", self._on_container_toggled)
+        tree.append_column(Gtk.TreeViewColumn("", toggle, active=0))
+        for index, title, expand in (
+            (1, "Name", True),
+            (2, "Image", True),
+            (3, "State", False),
+            (4, "Status", True),
+            (5, "Container ID", False),
+        ):
+            renderer = Gtk.CellRendererText()
+            renderer.set_property("ellipsize", Pango.EllipsizeMode.END)
+            if index == 5:
+                column = Gtk.TreeViewColumn(title, renderer)
+                column.set_cell_data_func(
+                    renderer,
+                    lambda _c, cell, model, it, _d: cell.set_property(
+                        "text", model.get_value(it, 5)[:12]
+                    ),
+                )
+            else:
+                column = Gtk.TreeViewColumn(title, renderer, text=index)
+            column.set_resizable(True)
+            column.set_expand(expand)
+            tree.append_column(column)
+        tree.get_selection().set_mode(Gtk.SelectionMode.MULTIPLE)
+        self._container_tree = tree
+        scroll = Gtk.ScrolledWindow()
+        scroll.set_policy(Gtk.PolicyType.AUTOMATIC, Gtk.PolicyType.AUTOMATIC)
+        scroll.add(tree)
+        page.pack_start(scroll, True, True, 0)
+        self._container_summary = make_label("", dim=True)
+        page.pack_start(self._container_summary, False, False, 0)
+        return page
+
+    def _build_volumes_page(self):
+        page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        warning = make_label(
+            "Volumes hold persistent data (databases, uploads, configs). Removing them is permanent.",
+            wrap=True,
+        )
+        warning.get_style_context().add_class("warning-label")
+        page.pack_start(warning, False, False, 0)
+        bar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        self._volume_filter = Gtk.SearchEntry()
+        self._volume_filter.set_placeholder_text("Filter volumes...")
+        self._volume_filter.connect("search-changed", lambda _e: self._populate_volumes())
+        bar.pack_start(self._volume_filter, True, True, 0)
+        remove = make_button(
+            label="Delete Selected", icon="user-trash-symbolic", style="danger"
+        )
+        remove.connect("clicked", lambda _b: self._delete_volumes())
+        bar.pack_start(remove, False, False, 0)
+        prune = make_button(label="Prune Unused Volumes")
+        prune.set_tooltip_text("docker volume prune -f")
+        prune.connect("clicked", lambda _b: self._prune_volumes())
+        bar.pack_start(prune, False, False, 0)
+        page.pack_start(bar, False, False, 0)
+
+        self._volume_store = Gtk.ListStore(bool, str, str, str)
+        tree = Gtk.TreeView(model=self._volume_store)
+        toggle = Gtk.CellRendererToggle()
+        toggle.connect("toggled", self._on_volume_toggled)
+        tree.append_column(Gtk.TreeViewColumn("", toggle, active=0))
+        for index, title, expand in ((1, "Name", True), (2, "Driver", False), (3, "Mountpoint", True)):
+            renderer = Gtk.CellRendererText()
+            renderer.set_property("ellipsize", Pango.EllipsizeMode.MIDDLE)
+            column = Gtk.TreeViewColumn(title, renderer, text=index)
+            column.set_resizable(True)
+            column.set_expand(expand)
+            tree.append_column(column)
+        tree.get_selection().set_mode(Gtk.SelectionMode.MULTIPLE)
+        self._volume_tree = tree
+        scroll = Gtk.ScrolledWindow()
+        scroll.set_policy(Gtk.PolicyType.AUTOMATIC, Gtk.PolicyType.AUTOMATIC)
+        scroll.add(tree)
+        page.pack_start(scroll, True, True, 0)
+        self._volume_summary = make_label("", dim=True)
+        page.pack_start(self._volume_summary, False, False, 0)
+        return page
+
+    def _build_cache_page(self):
+        page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+        self._summary_store = Gtk.ListStore(str, str, str, str, str)
+        tree = Gtk.TreeView(model=self._summary_store)
+        for index, title in enumerate(("Type", "Total", "Active", "Size", "Reclaimable")):
+            renderer = Gtk.CellRendererText()
+            if index >= 3:
+                renderer.set_property("xalign", 1.0)
+            column = Gtk.TreeViewColumn(title, renderer, text=index)
+            column.set_resizable(True)
+            tree.append_column(column)
+        scroll = Gtk.ScrolledWindow()
+        scroll.set_policy(Gtk.PolicyType.AUTOMATIC, Gtk.PolicyType.NEVER)
+        scroll.set_min_content_height(150)
+        scroll.add(tree)
+        page.pack_start(scroll, False, False, 0)
+
+        note = make_label(
+            "Pruning is irreversible. Docker removes only what the chosen command "
+            "considers unused; in-use resources are kept.",
+            wrap=True,
+            dim=True,
+        )
+        page.pack_start(note, False, False, 0)
+        grid = Gtk.Grid(column_spacing=8, row_spacing=8)
+        actions = (
+            ("Prune Build Cache", "docker builder prune -f", lambda: self._prune_build_cache(), False),
+            ("Prune Stopped Containers", "docker container prune -f", lambda: self._prune_containers(), False),
+            ("Prune Dangling Images", "docker image prune -f", lambda: self._prune_images(False), False),
+            ("Prune Unused Networks", "docker network prune -f", lambda: self._prune_networks(), False),
+            ("System Prune", "docker system prune -f", lambda: self._system_prune(), True),
+        )
+        for index, (label, hint, callback, dangerous) in enumerate(actions):
+            button = make_button(label=label, tooltip=hint, style="danger" if dangerous else None)
+            button.connect("clicked", lambda _b, cb=callback: cb())
+            grid.attach(button, index % 3, index // 3, 1, 1)
+        page.pack_start(grid, False, False, 0)
+        return page
+
+    # -- population --------------------------------------------------------
+
+    def _populate_images(self):
+        query = (self._image_filter.get_text() or "").lower()
+        only_dangling = self._only_dangling.get_active()
+        self._image_store.clear()
+        total = 0
+        shown = 0
+        for image in self._images:
+            total += image.size
+            if only_dangling and not image.dangling:
+                continue
+            haystack = f"{image.repository}:{image.tag} {image.id}".lower()
+            if query and query not in haystack:
+                continue
+            self._image_store.append(
+                (
+                    image.id in self._image_checked,
+                    image.repository,
+                    image.tag,
+                    core.human_size(image.size),
+                    image.size,
+                    image.created,
+                    image.id,
+                )
+            )
+            shown += 1
+        dangling = sum(1 for image in self._images if image.dangling)
+        self._image_summary.set_text(
+            f"{len(self._images)} image(s), {core.human_size(total)} total, "
+            f"{dangling} dangling - showing {shown}"
+        )
+
+    def _populate_containers(self):
+        query = (self._container_filter.get_text() or "").lower()
+        only_stopped = self._only_stopped.get_active()
+        self._container_store.clear()
+        shown = 0
+        for container in self._containers:
+            if only_stopped and container.running:
+                continue
+            haystack = f"{container.name} {container.image} {container.id}".lower()
+            if query and query not in haystack:
+                continue
+            self._container_store.append(
+                (
+                    container.id in self._container_checked,
+                    container.name,
+                    container.image,
+                    container.state,
+                    container.status,
+                    container.id,
+                )
+            )
+            shown += 1
+        running = sum(1 for c in self._containers if c.running)
+        self._container_summary.set_text(
+            f"{len(self._containers)} container(s), {running} running, "
+            f"{len(self._containers) - running} stopped - showing {shown}"
+        )
+
+    def _populate_volumes(self):
+        query = (self._volume_filter.get_text() or "").lower()
+        self._volume_store.clear()
+        for volume in self._volumes:
+            if query and query not in f"{volume.name} {volume.driver}".lower():
+                continue
+            self._volume_store.append(
+                (
+                    volume.name in self._volume_checked,
+                    volume.name,
+                    volume.driver,
+                    volume.mountpoint or "-",
+                )
+            )
+        self._volume_summary.set_text(f"{len(self._volumes)} volume(s)")
+
+    def _populate_summary(self, rows):
+        self._summary_store.clear()
+        for row in rows:
+            self._summary_store.append(
+                (row.kind, row.total, row.active, row.size, row.reclaimable)
+            )
+
+    # -- checkboxes --------------------------------------------------------
+
+    def _toggle_row(self, store, tree_path, id_column, checked_set):
+        tree_iter = store.get_iter(tree_path)
+        if tree_iter is None:
+            return
+        new_value = not store.get_value(tree_iter, 0)
+        store.set_value(tree_iter, 0, new_value)
+        item_id = store.get_value(tree_iter, id_column)
+        if new_value:
+            checked_set.add(item_id)
+        else:
+            checked_set.discard(item_id)
+
+    def _on_image_toggled(self, _renderer, path):
+        self._toggle_row(self._image_store, path, 6, self._image_checked)
+
+    def _on_container_toggled(self, _renderer, path):
+        self._toggle_row(self._container_store, path, 5, self._container_checked)
+
+    def _on_volume_toggled(self, _renderer, path):
+        self._toggle_row(self._volume_store, path, 1, self._volume_checked)
+
+    def _targets(self, store, tree, id_column, checked_set, valid_ids):
+        valid = set(valid_ids)
+        chosen = [item for item in checked_set if item in valid]
+        if chosen:
+            return sorted(chosen)
+        model, rows = tree.get_selection().get_selected_rows()
+        for tree_path in rows:
+            tree_iter = model.get_iter(tree_path)
+            if tree_iter is not None:
+                value = model.get_value(tree_iter, id_column)
+                if value:
+                    chosen.append(value)
+        return list(dict.fromkeys(chosen))
+
+    # -- confirmations -----------------------------------------------------
+
+    def _confirm(self, title: str, message: str, danger: bool = False) -> bool:
+        dialog = Gtk.MessageDialog(
+            self,
+            0,
+            Gtk.MessageType.WARNING if danger else Gtk.MessageType.QUESTION,
+            Gtk.ButtonsType.NONE,
+            title,
+        )
+        dialog.format_secondary_text(message)
+        dialog.add_button("Cancel", Gtk.ResponseType.CANCEL)
+        ok_button = dialog.add_button("Delete", Gtk.ResponseType.YES)
+        dialog.set_default_response(Gtk.ResponseType.CANCEL)
+        if danger:
+            ok_button.set_sensitive(False)
+            check = Gtk.CheckButton(
+                label="I understand this permanently deletes data"
+            )
+            check.connect(
+                "toggled", lambda c: ok_button.set_sensitive(c.get_active())
+            )
+            dialog.get_content_area().pack_start(check, False, False, 6)
+        dialog.show_all()
+        response = dialog.run()
+        confirmed = response == Gtk.ResponseType.YES
+        dialog.destroy()
+        return confirmed
+
+    def _info(self, title: str, text: str):
+        dialog = Gtk.MessageDialog(
+            self, 0, Gtk.MessageType.INFO, Gtk.ButtonsType.OK, title
+        )
+        dialog.format_secondary_text(text)
+        dialog.run()
+        dialog.destroy()
+
+    # -- actions -----------------------------------------------------------
+
+    def _delete_images(self):
+        ids = self._targets(
+            self._image_store,
+            self._image_tree,
+            6,
+            self._image_checked,
+            [image.id for image in self._images],
+        )
+        if not ids:
+            self._info("Delete images", "Tick an image or select a row first.")
+            return
+        if not self._confirm(
+            f"Delete {len(ids)} image(s)?",
+            "docker image rm " + " ".join(i.replace("sha256:", "")[:12] for i in ids[:10])
+            + "\n\nImages used by containers cannot be removed until those containers are gone.",
+        ):
+            return
+        self._run_commands("Delete images", [["image", "rm"] + ids])
+
+    def _prune_images(self, all_images: bool):
+        if all_images:
+            title = "Remove ALL unused images?"
+            message = (
+                "docker image prune -a -f\n\n"
+                "Every image not used by a container is deleted - tagged or not. "
+                "You will have to pull them again."
+            )
+        else:
+            title = "Remove dangling images?"
+            message = "docker image prune -f\n\nUntagged layers without a name are deleted."
+        if not self._confirm(title, message, danger=all_images):
+            return
+        args = ["image", "prune"] + (["-a"] if all_images else []) + ["-f"]
+        self._run_commands(title, [args])
+
+    def _stop_containers(self):
+        ids = self._targets(
+            self._container_store,
+            self._container_tree,
+            5,
+            self._container_checked,
+            [c.id for c in self._containers],
+        )
+        if not ids:
+            self._info("Stop containers", "Tick a container or select a row first.")
+            return
+        if not self._confirm(f"Stop {len(ids)} container(s)?", "docker stop ..."):
+            return
+        self._run_commands("Stop containers", [["stop"] + ids])
+
+    def _delete_containers(self):
+        ids = self._targets(
+            self._container_store,
+            self._container_tree,
+            5,
+            self._container_checked,
+            [c.id for c in self._containers],
+        )
+        if not ids:
+            self._info("Remove containers", "Tick a container or select a row first.")
+            return
+        if not self._confirm(
+            f"Remove {len(ids)} container(s)?",
+            "docker rm ...\n\nRunning containers are not removed - stop them first. "
+            "Their writable layer is lost forever.",
+        ):
+            return
+        self._run_commands("Remove containers", [["rm"] + ids])
+
+    def _prune_containers(self):
+        if not self._confirm(
+            "Remove all stopped containers?",
+            "docker container prune -f\n\nEvery stopped container and its writable layer is deleted.",
+        ):
+            return
+        self._run_commands("Prune containers", [["container", "prune", "-f"]])
+
+    def _delete_volumes(self):
+        names = self._targets(
+            self._volume_store,
+            self._volume_tree,
+            1,
+            self._volume_checked,
+            [volume.name for volume in self._volumes],
+        )
+        if not names:
+            self._info("Delete volumes", "Tick a volume or select a row first.")
+            return
+        if not self._confirm(
+            f"Delete {len(names)} volume(s)?",
+            "docker volume rm " + " ".join(names[:8]) + "\n\n"
+            "Volume data cannot be recovered. Containers using them must be removed first.",
+            danger=True,
+        ):
+            return
+        self._run_commands("Delete volumes", [["volume", "rm"] + names])
+
+    def _prune_volumes(self):
+        if not self._confirm(
+            "Remove all unused volumes?",
+            "docker volume prune -f\n\nEvery volume not used by a container is destroyed. "
+            "Anonymous volumes from removed containers are often included.",
+            danger=True,
+        ):
+            return
+        self._run_commands("Prune volumes", [["volume", "prune", "-f"]])
+
+    def _prune_build_cache(self):
+        if not self._confirm(
+            "Remove unused build cache?",
+            "docker builder prune -f\n\nBuild layers not used by images are deleted.",
+        ):
+            return
+        self._run_commands("Prune build cache", [["builder", "prune", "-f"]])
+
+    def _prune_networks(self):
+        if not self._confirm(
+            "Remove unused networks?",
+            "docker network prune -f",
+        ):
+            return
+        self._run_commands("Prune networks", [["network", "prune", "-f"]])
+
+    def _system_prune(self):
+        if not self._confirm(
+            "Prune everything unused?",
+            "docker system prune -f\n\nRemoves stopped containers, unused networks, "
+            "dangling images and unused build cache. Named volumes are kept.",
+            danger=True,
+        ):
+            return
+        self._run_commands("System prune", [["system", "prune", "-f"]])
+
+    # -- command execution -------------------------------------------------
+
+    def _run_commands(self, title: str, commands):
+        if self._busy:
+            return
+        self._busy = True
+        runner = self._runner
+        self._log(f"== {title} ==")
+        self._set_status(f"Running: {title} ...")
+
+        def work():
+            ok = True
+            for command in commands:
+                self._log_async(
+                    "$ " + " ".join(runner.base_command() + command)
+                )
+                result = runner.run(command, timeout=900)
+                if result.stdout.strip():
+                    self._log_async(result.stdout.rstrip())
+                if result.stderr.strip():
+                    self._log_async(result.stderr.rstrip())
+                if not result.ok:
+                    ok = False
+            GLib.idle_add(self._commands_done, title, ok)
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def _commands_done(self, title: str, ok: bool) -> bool:
+        if not self._alive:
+            return False
+        self._busy = False
+        self._log(f"-- {title}: {'done' if ok else 'finished with errors'}")
+        self._set_status(f"{title}: {'done' if ok else 'finished with errors'}")
+        self._reload()
+        return False
+
+    def _on_admin_toggled(self, check):
+        self._runner = docker_tools.DockerRunner(check.get_active())
+        self._log(
+            "Administrator mode enabled - Docker commands run through pkexec."
+            if check.get_active()
+            else "Administrator mode disabled - Docker commands run as your user."
+        )
+        self._reload()
+
+
 # ---------------------------------------------------------------------------
 # Main window
 # ---------------------------------------------------------------------------
@@ -2593,6 +3343,7 @@ class FolderClearWindow(Gtk.ApplicationWindow):
         item(tools, "Big Files...", self._open_large_files, "drive-harddisk-symbolic")
         item(tools, "Trash Manager...", self._open_trash, "user-trash-symbolic")
         item(tools, "Bookmarks...", self._open_bookmarks, "user-bookmarks-symbolic")
+        item(tools, "Docker Images & Caches...", self._open_docker, "package-x-generic-symbolic")
         item(tools, "Device Sync...", self._open_sync, "emblem-synchronizing-symbolic")
         item(tools, "System Information...", self._open_system_info, "computer-symbolic")
 
@@ -4732,6 +5483,11 @@ class FolderClearWindow(Gtk.ApplicationWindow):
 
     def _open_sync(self):
         dialog = SyncDialog(self)
+        dialog.run()
+        dialog.destroy()
+
+    def _open_docker(self):
+        dialog = DockerDialog(self)
         dialog.run()
         dialog.destroy()
 

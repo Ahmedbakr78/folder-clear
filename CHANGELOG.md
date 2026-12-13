@@ -3,6 +3,31 @@
 All notable changes to Folder Clear are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/).
 
+## [2.1.0] - 2026-12-13
+
+### Added
+
+- **Docker manager** (`folder_clear_docker.py` + `DockerDialog`):
+  - Images tab: repository/tag/size/created/ID, name filter, dangling-only
+    filter, delete selected, prune dangling, prune all unused images.
+  - Containers tab: name/image/state/status/ID, filter, stopped-only, stop,
+    remove, prune every stopped container.
+  - Volumes tab: name/driver/mountpoint, delete selected, prune unused - both
+    guarded by a "permanently deletes data" checkbox.
+  - Cache & Summary tab: `docker system df` plus prune build cache, networks
+    and a full system prune.
+  - Administrator mode through `pkexec` for root-only daemon sockets, a real
+    command log with Docker's output, and an explicit "Docker not installed"
+    state instead of invented data.
+- `tests/test_docker.py`: size parsing, image/container/volume/summary parsing
+  and permission detection (59 tests in total).
+
+### Changed
+
+- Version bumped to 2.1.0; installers, `.deb` builder and CI include the new
+  module.
+- Repository topics now include `docker`.
+
 ## [2.0.0] - 2026-12-13
 
 ### Added

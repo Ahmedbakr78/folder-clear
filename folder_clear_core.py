@@ -32,7 +32,7 @@ from datetime import datetime
 from typing import Callable, Iterable, Optional
 
 APP_NAME = "Folder Clear"
-APP_VERSION = "2.0.0"
+APP_VERSION = "2.1.0"
 APP_ID = "io.github.ahmedbakr78.FolderClear"
 APP_DIR_NAME = "folder-clear"
 

@@ -120,6 +120,7 @@ Typical uses:
 | Empty-folder finder | Finds empty trees (parents included) and removes them deepest-first with `rmdir` |
 | Big-file finder | Adjustable minimum size, up to 300 largest files, reveal or trash |
 | Trash manager | Lists the freedesktop Trash, restores items (renaming conflicts), empties it |
+| Docker manager | Images, containers, volumes, build cache: filter, delete, prune, pkexec mode, command log |
 | Checksum viewer | Background hashing with a stop button |
 | System information | Account, groups, home, shell, host, distro, kernel, architecture, uptime, mounts |
 | Bookmark manager | Add the current folder, remove entries |
@@ -402,6 +403,7 @@ folder-clear.sh            launcher for the source folder
 folder_clear_gui.py        GTK 3 window and dialogs
 folder_clear_core.py       engine (no GUI imports)
 folder_clear_sync.py       optional Matrix sync
+folder_clear_docker.py     Docker images / containers / volumes / cache manager
 install.sh                 per-user installer / uninstaller
 data/                      desktop entry and SVG icon
 docs/                      architecture, features, safety, sync, mobile, website
@@ -490,7 +492,7 @@ are based on. Sparse files may therefore look bigger than they are on disk.
 
 `linux` `gtk3` `python` `file-manager` `disk-usage` `system-tools` `pygobject`
 `ubuntu` `debian` `desktop-app` `file-browser` `cleanup` `matrix` `sync`
-`duplicate-finder` `archive-manager` `trash` `zenity` `wayland` `x11`
+`duplicate-finder` `archive-manager` `trash` `docker` `wayland` `x11`
 
 ---
 

@@ -14,7 +14,7 @@ jobs:
         with:
           python-version: "3.12"
       - name: Compile all modules
-        run: python3 -m py_compile folder-clear.py folder_clear_core.py folder_clear_gui.py folder_clear_sync.py
+        run: python3 -m py_compile folder-clear.py folder_clear_core.py folder_clear_gui.py folder_clear_sync.py folder_clear_docker.py
       - name: Engine and sync tests
         run: python3 -m unittest discover -s tests -v
 

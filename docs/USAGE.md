@@ -77,6 +77,23 @@ Menu -> Tools -> Duplicate Finder. It scans the current folder (recursively),
 hashes only same-size candidates and lists each group. By default all copies
 but the first are ticked; adjust, then Trash Checked.
 
+### Docker images and caches
+
+Menu -> Tools -> Docker Images & Caches. Requires Docker Engine.
+
+- **Images** tab: filter by name, show dangling only, tick images and press
+  Delete Selected, or use Prune Dangling / Prune Unused Images.
+- **Containers** tab: stop or remove selected containers, or prune everything
+  stopped.
+- **Volumes** tab: deleting or pruning volumes needs the extra confirmation
+  checkbox - volume data is not recoverable.
+- **Cache & Summary** tab: see `docker system df` and prune the build cache,
+  networks or run a system prune.
+- If listings fail with "permission denied", enable the administrator toggle
+  (commands run through pkexec) or add yourself to the docker group:
+  `sudo usermod -aG docker $USER`, then log out and in.
+- Every command and its output appears in the log at the bottom.
+
 ### Empty folders
 
 Menu -> Tools -> Empty Folders. The scan can be stopped. Delete All removes the

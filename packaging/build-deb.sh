@@ -19,7 +19,7 @@ mkdir -p \
     "$ROOT/usr/share/icons/hicolor/scalable/apps" \
     "$ROOT/usr/share/doc/$PKG"
 
-install -m 644 "$SRC/folder-clear.py" "$SRC/folder_clear_gui.py" "$SRC/folder_clear_core.py" "$SRC/folder_clear_sync.py" \
+install -m 644 "$SRC/folder-clear.py" "$SRC/folder_clear_gui.py" "$SRC/folder_clear_core.py" "$SRC/folder_clear_sync.py" "$SRC/folder_clear_docker.py" \
     "$ROOT/usr/share/folder-clear/"
 cat >"$ROOT/usr/bin/folder-clear" <<'EOF'
 #!/usr/bin/env bash

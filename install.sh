@@ -34,7 +34,7 @@ if ! command -v python3 >/dev/null 2>&1; then
 fi
 
 mkdir -p "$APP_DIR" "$PREFIX/bin" "$(dirname "$DESKTOP")" "$(dirname "$ICON")"
-install -m 644 "$SRC/folder-clear.py" "$SRC/folder_clear_gui.py" "$SRC/folder_clear_core.py" "$SRC/folder_clear_sync.py" "$APP_DIR/"
+install -m 644 "$SRC/folder-clear.py" "$SRC/folder_clear_gui.py" "$SRC/folder_clear_core.py" "$SRC/folder_clear_sync.py" "$SRC/folder_clear_docker.py" "$APP_DIR/"
 
 cat >"$BIN" <<EOF
 #!/usr/bin/env bash

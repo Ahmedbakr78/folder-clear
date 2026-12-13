@@ -34,6 +34,7 @@ flowchart TB
 | `folder_clear_gui.py` | All GTK code: window, models, dialogs, workers |
 | `folder_clear_core.py` | Pure engine: mounts, listing, scanning, safety, archives, Trash, previews, inotify, reports, settings |
 | `folder_clear_sync.py` | Matrix config, HTTP client, sync thread, file sharing |
+| `folder_clear_docker.py` | Docker CLI runner and parsers for images, containers, volumes and summary |
 | `tests/` | Headless unit tests for core and sync |
 
 ## UI object graph
@@ -154,6 +155,28 @@ verifies SHA-256 before saving. The GUI wraps every callback in
 | `~/Downloads/FolderClearSync/` | Default Matrix download folder |
 
 Settings writes are atomic (temp file + rename).
+
+## Docker management
+
+`folder_clear_docker.py` is a GUI-free wrapper around the real `docker` CLI:
+
+- `DockerRunner` builds `docker ...` or `pkexec docker ...` commands and
+  returns a `DockerResult` (ok, stdout, stderr, code). It never fabricates
+  output.
+- Parsers consume the JSON line output of `docker image ls`,
+  `docker ps -a`, `docker volume ls` and `docker system df`
+  (`--format '{{json .}}'`), plus `docker volume inspect` for mount points.
+- Docker sizes are decimal units (`77.8MB`) and are converted to bytes by
+  `parse_docker_size` for sorting and display.
+- The dialog runs listings and mutations on worker threads, streams every
+  command and its output into a log view, and refreshes the lists afterwards.
+- Destructive prune/delete actions go through a confirmation dialog; volumes
+  additionally require a "permanently deletes data" checkbox.
+- When the daemon socket is root-only the dialog can run commands through
+  `pkexec`; otherwise it explains the `docker` group fix.
+
+No Docker daemon is required to run the tests - the parsers are tested with
+recorded CLI output.
 
 ## Extending
 

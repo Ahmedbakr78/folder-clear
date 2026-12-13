@@ -8,7 +8,7 @@ Everything below is ready to paste into GitHub when you create the repository.
 
 ## About / description
 
-> Full-system folder scanner and file controller for Linux - GTK 3, parallel size scanning, Trash/permanent delete, duplicates, archives, checksums, previews, live reload, light/dark themes and optional Matrix device sync. Zero pip dependencies.
+> Full-system folder scanner and file controller for Linux - GTK 3, parallel size scanning, Trash/permanent delete, duplicates, Docker cleanup, archives, checksums, previews, live reload, light/dark themes and optional Matrix device sync. Zero pip dependencies.
 
 Short version (About field, <= 350 chars):
 
@@ -18,7 +18,7 @@ Short version (About field, <= 350 chars):
 
 `linux` `gtk3` `python` `file-manager` `disk-usage` `system-tools` `pygobject`
 `ubuntu` `debian` `desktop-app` `file-browser` `cleanup` `matrix` `sync`
-`duplicate-finder` `archive-manager` `trash` `zenity` `wayland` `x11`
+`duplicate-finder` `archive-manager` `trash` `docker` `wayland` `x11`
 
 ## Tags / keywords
 
@@ -32,10 +32,10 @@ GitHub Pages from the `docs/` folder -> `https://ahmedbakr78.github.io/folder-cl
 
 ## Release
 
-- Tag: `v2.0.0`
-- Title: `Folder Clear 2.0.0 - full-system scanner, power tools and Matrix sync`
-- Notes: [release/RELEASE_NOTES_v2.0.0.md](../release/RELEASE_NOTES_v2.0.0.md)
-- Asset: `dist/folder-clear-2.0.0.tar.gz`
+- Tag: `v2.1.0`
+- Title: `Folder Clear 2.1.0 - Docker images, containers, volumes and caches`
+- Notes: [release/RELEASE_NOTES_v2.1.0.md](../release/RELEASE_NOTES_v2.1.0.md)
+- Asset: `dist/folder-clear-2.1.0.tar.gz`
 
 ## Commands (run in this folder, with gh authenticated)
 
@@ -55,15 +55,15 @@ gh repo edit --description "Full-system folder scanner and file controller for L
   --add-topic ubuntu --add-topic debian --add-topic desktop-app \
   --add-topic file-browser --add-topic cleanup --add-topic matrix \
   --add-topic sync --add-topic duplicate-finder --add-topic archive-manager \
-  --add-topic trash --add-topic zenity --add-topic wayland --add-topic x11
+  --add-topic trash --add-topic docker --add-topic wayland --add-topic x11
 
 # enable Pages from GitHub Actions (or do it in Settings -> Pages)
 gh api repos/{owner}/{repo}/pages -X POST -f build_type=workflow
 
 # release
-gh release create v2.0.0 dist/folder-clear-2.0.0.tar.gz \
-  --title "Folder Clear 2.0.0" \
-  --notes-file release/RELEASE_NOTES_v2.0.0.md
+gh release create v2.1.0 dist/folder-clear-2.1.0.tar.gz \
+  --title "Folder Clear 2.1.0" \
+  --notes-file release/RELEASE_NOTES_v2.1.0.md
 ```
 
 ## Suggested social preview

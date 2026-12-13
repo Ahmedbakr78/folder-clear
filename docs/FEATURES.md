@@ -152,6 +152,25 @@ Walks the tree, marks directories that have no files and whose subdirectories
 are all empty too, and deletes them deepest-first with `rmdir` (which can never
 remove a non-empty folder). Rescans after deletion.
 
+### Docker manager
+A dedicated window with four tabs fed by the real `docker` CLI:
+
+- **Images** - repository/tag/size/created/ID, search filter, "dangling only",
+  delete ticked images, prune dangling images, prune all unused images.
+- **Containers** - name/image/state/status/ID, search, "stopped only", stop or
+  remove selected containers, prune every stopped container.
+- **Volumes** - name/driver/mountpoint, delete selected or prune unused
+  volumes. Both require the "I understand this permanently deletes data"
+  checkbox.
+- **Cache & Summary** - `docker system df` table plus prune buttons for build
+  cache, stopped containers, dangling images, unused networks and a full
+  system prune.
+
+Every command is shown in a log with its real output. If the Docker socket is
+root-only, an administrator toggle runs commands through `pkexec`. If Docker
+is not installed, the dialog says so - it never shows invented containers or
+images. There is no fake daemon anywhere.
+
 ### Big-file finder
 Adjustable minimum size (MB), up to 300 results, reveal in the tree or trash
 selected files.
