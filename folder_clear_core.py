@@ -32,7 +32,7 @@ from datetime import datetime
 from typing import Callable, Iterable, Optional
 
 APP_NAME = "Folder Clear"
-APP_VERSION = "2.2.1"
+APP_VERSION = "2.2.2"
 APP_ID = "io.github.ahmedbakr78.FolderClear"
 APP_DIR_NAME = "folder-clear"
 
@@ -142,6 +142,36 @@ def real_mountpoints(mounts: Iterable[Mount]) -> list[str]:
         result.append(m.mountpoint)
     result.sort(key=len)
     return result
+
+
+SYSTEM_MOUNT_ROOTS = ("/dev", "/proc", "/sys", "/run", "/snap")
+CONTAINER_MOUNT_ROOTS = (
+    "/var/lib/docker",
+    "/var/lib/containerd",
+    "/var/lib/containers",
+    "/var/lib/kubelet",
+    "/var/lib/snapd",
+    "/var/lib/lxcfs",
+    "/var/lib/lxd",
+    "/var/lib/machines",
+    "/var/lib/portables",
+)
+
+
+def is_noise_mountpoint(path: str) -> bool:
+    """True for system/container mounts that should not appear as drives.
+
+    An exact mount at a container data root is still interesting (a dedicated
+    disk mounted at /var/lib/docker), but anything below it is internal.
+    """
+    p = normalize_path(path)
+    for root in SYSTEM_MOUNT_ROOTS:
+        if p == root or p.startswith(root + "/"):
+            return True
+    for root in CONTAINER_MOUNT_ROOTS:
+        if p.startswith(root + "/"):
+            return True
+    return False
 
 
 # ---------------------------------------------------------------------------
@@ -1494,7 +1524,7 @@ def system_info() -> dict:
         pass
     mounts = []
     for mount in read_mounts():
-        if mount.fstype in PSEUDO_FS_TYPES:
+        if mount.fstype in PSEUDO_FS_TYPES or is_noise_mountpoint(mount.mountpoint):
             continue
         usage = disk_usage(mount.mountpoint)
         mounts.append(

@@ -226,6 +226,20 @@ class MountTests(unittest.TestCase):
         mounts = core.read_mounts()
         core.pseudo_mountpoints(mounts)
 
+    def test_noise_mountpoints(self):
+        self.assertTrue(
+            core.is_noise_mountpoint(
+                "/var/lib/docker/rootfs/overlayfs/3b7038eb3e44ef85aefe935fce69253afcbbc2c3f6886905fbb5a341f9fd29507"
+            )
+        )
+        self.assertTrue(core.is_noise_mountpoint("/run/user/1000/gvfs"))
+        self.assertTrue(core.is_noise_mountpoint("/snap/firefox/1234"))
+        self.assertTrue(core.is_noise_mountpoint("/var/lib/containerd/io.containerd.snapshotter"))
+        # an exact mount at a container data root is a real drive
+        self.assertFalse(core.is_noise_mountpoint("/var/lib/docker"))
+        self.assertFalse(core.is_noise_mountpoint("/boot/efi"))
+        self.assertFalse(core.is_noise_mountpoint("/media/ahmed/USB"))
+
 
 class ReportTests(TempTree):
     def test_reports(self):

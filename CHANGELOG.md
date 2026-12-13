@@ -3,6 +3,20 @@
 All notable changes to Folder Clear are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/).
 
+## [2.2.2] - 2026-12-13
+
+### Fixed
+
+- The sidebar no longer lists container/system internals as drives: Docker
+  overlay mounts below `/var/lib/docker`, plus containerd, kubelet, snapd,
+  `/run`, `/snap` and similar paths are filtered. A dedicated disk mounted
+  exactly at `/var/lib/docker` still appears.
+- Opening a folder you cannot read (for example a root-owned Docker overlay
+  directory) now reports **Permission denied** with an explanation instead of
+  the incorrect **Not a folder** error. `isdir()` returns false when a parent
+  is not traversable, even though the path is a directory.
+- System Information omits those internal mounts too.
+
 ## [2.2.1] - 2026-12-13
 
 ### Added

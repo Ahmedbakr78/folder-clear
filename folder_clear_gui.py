@@ -3624,14 +3624,10 @@ class FolderClearWindow(Gtk.ApplicationWindow):
             place("folder-symbolic", os.path.basename(directory) or directory, directory, self._usage_text(directory))
 
         section("DRIVES")
-        skip_prefixes = ("/dev", "/proc", "/sys", "/run", "/snap")
         for mountpoint in core.real_mountpoints(self._mounts):
             if mountpoint in self._sidebar_rows:
                 continue
-            if any(
-                mountpoint == prefix or mountpoint.startswith(prefix + "/")
-                for prefix in skip_prefixes
-            ):
+            if core.is_noise_mountpoint(mountpoint):
                 continue
             place(
                 "drive-harddisk-symbolic",
@@ -3994,10 +3990,31 @@ class FolderClearWindow(Gtk.ApplicationWindow):
     ):
         path = core.normalize_path(os.path.expanduser(path))
         if not os.path.isdir(path):
-            self._show_message(
-                Gtk.MessageType.ERROR, "Not a folder", f"This path is not a folder:\n{path}"
-            )
-            return
+            try:
+                st = os.stat(path)
+            except PermissionError:
+                self._show_message(
+                    Gtk.MessageType.ERROR,
+                    "Permission denied",
+                    f"You do not have permission to open this folder:\n{path}\n\n"
+                    "It belongs to another user (often root). Open it from a root "
+                    "shell or an administrator file manager.",
+                )
+                return
+            except OSError as exc:
+                self._show_message(
+                    Gtk.MessageType.ERROR,
+                    "Cannot open",
+                    f"{path}\n\n{exc.strerror or exc}",
+                )
+                return
+            if not stat.S_ISDIR(st.st_mode):
+                self._show_message(
+                    Gtk.MessageType.ERROR,
+                    "Not a folder",
+                    f"This path is not a folder:\n{path}",
+                )
+                return
         if restart_watch and self._watch_timeout:
             GLib.source_remove(self._watch_timeout)
             self._watch_timeout = 0
